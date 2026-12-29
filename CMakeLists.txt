@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TiCap LANGUAGES C CXX)
+project(TiCap VERSION 1.0.0 LANGUAGES C CXX)
 
 option(BUILD_TESTING "Build TiCap regression tests" OFF)
 

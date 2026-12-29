@@ -1,0 +1,72 @@
+cmake_minimum_required(VERSION 3.20)
+project(TiCap LANGUAGES C CXX)
+
+option(BUILD_TESTING "Build TiCap regression tests" OFF)
+
+if(WIN32)
+    add_executable(ticap WIN32
+        windows/main.c
+        windows/capture/selection.c
+        windows/capture/screenshot_editor.c
+        windows/capture/recording_session.c
+        windows/capture/mp4_writer.cpp
+        windows/capture/recording_files.cpp
+        windows/ui/toolbar.c
+        windows/ui/screenshot_tools.c
+        windows/ui/tray.c
+        windows/ui/record_overlay.c
+        windows/ui/capture_result.c
+        windows/ui/dialog_controls.c
+        windows/settings/settings.c
+        windows/settings/hotkeys.c
+        windows/install/install.c
+        windows/install/dialogs.c
+        windows/resources/ticap.rc)
+    target_compile_features(ticap PRIVATE c_std_17 cxx_std_17)
+    target_compile_definitions(ticap PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
+    add_custom_target(ticap_version
+        COMMAND "${CMAKE_COMMAND}" "-DRELEASE_VERSION=${PROJECT_VERSION}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.cmake"
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/ticap_version.h"
+        VERBATIM)
+    add_dependencies(ticap ticap_version)
+    set_source_files_properties(
+        windows/ui/tray.c
+        windows/settings/settings.c
+        windows/install/install.c
+        windows/install/dialogs.c
+        windows/resources/ticap.rc
+        PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/ticap_version.h")
+    target_include_directories(ticap PRIVATE windows "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(ticap PRIVATE shell32 user32 gdi32 comctl32 advapi32 version dwmapi msimg32 ole32 mfplat mfreadwrite mfuuid delayimp)
+    if(MSVC)
+        set_property(TARGET ticap PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(ticap PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8;/W4>" $<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CONFIG:Release>>:/Os>)
+        target_link_options(ticap PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll $<$<CONFIG:Release>:/OPT:REF,ICF>)
+    endif()
+    if(BUILD_TESTING)
+        add_executable(ticap_tests tests/windows.c tests/recording.cpp
+            windows/capture/screenshot_editor.c windows/capture/mp4_writer.cpp windows/capture/recording_files.cpp)
+        target_compile_features(ticap_tests PRIVATE c_std_17 cxx_std_17)
+        target_compile_definitions(ticap_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
+        target_include_directories(ticap_tests PRIVATE windows)
+        if(MSVC)
+            target_link_options(ticap_tests PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
+        endif()
+    endif()
+endif()
+
+if(TARGET ticap_tests)
+    enable_testing()
+    set_target_properties(ticap_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    target_compile_options(ticap_tests PRIVATE $<TARGET_PROPERTY:ticap,COMPILE_OPTIONS>)
+    target_link_libraries(ticap_tests PRIVATE $<TARGET_PROPERTY:ticap,LINK_LIBRARIES>)
+    set(suites selection recording_size editor recording_stop tooltip)
+    if(WIN32)
+        list(APPEND suites recording_cleanup)
+    endif()
+    foreach(suite IN LISTS suites)
+        add_test(NAME ${suite} COMMAND ticap_tests ${suite})
+        set_tests_properties(${suite} PROPERTIES TIMEOUT 30)
+    endforeach()
+endif()

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  # Both direct pushes and merged pull requests update main.
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build TiCap for Windows x64
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          cmake --preset release -DBUILD_TESTING=ON && cmake --build --preset release
+
+      - name: Run Windows regression tests
+        run: ctest --test-dir bin/build --output-on-failure --no-tests=error
+
+      - name: Check executable size and version
+        run: |
+          $exe = Get-Item -LiteralPath bin/ticap.exe
+          if ($exe.Length -gt 500KB) { throw "ticap.exe exceeds 500 KiB." }
+          $info = $exe.VersionInfo
+          $header = Get-Content -LiteralPath bin/build/ticap_version.h
+          if ($header -cnotcontains ('#define TICAP_VERSION "{0}"' -f $info.ProductVersion) -or
+              $header -cnotcontains ('#define TICAP_FILE_VERSION "{0}"' -f $info.FileVersion)) {
+            throw "The executable version does not match ticap_version.h."
+          }

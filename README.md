@@ -1,0 +1,45 @@
+# TiCap
+
+[简体中文](README_zh.md)
+
+**TiCap (Tiny Capture)** is a lightweight screenshot and screen recording app for Windows. It works offline, needs no account, and has no ads.
+
+TiCap copies each screenshot or recording by default. **Switch back to your chat and press `Ctrl+V` to paste it.**
+
+![TiCap's screenshot toolbar and a sample boarding pass with the passenger name pixelated and a red arrow pointing to the circled gate](docs/images/screenshot.png)
+
+## Getting started
+
+Double-click `ticap.exe` to open the floating toolbar. Installation is optional.
+
+<p align="center">
+  <img src="docs/images/toolbar.png" alt="TiCap toolbar with the screenshot button on the left and the record button on the right" width="99">
+</p>
+
+- **Take a screenshot** by clicking the camera on the left and dragging to select an area. You can circle a detail, draw an arrow, add a note, or pixelate text. Click the check mark to copy the image.
+- **Record your screen** by clicking the round button on the right and dragging to select an area. Release the mouse to start. Click the stop button next to the timer to finish.
+
+![A dashed border marks the recording area, with the timer and stop button above it](docs/images/recording.png)
+
+TiCap saves recordings as MP4 files in `Videos\TiCap` by default. To change the folder or keyboard shortcuts, right-click the TiCap icon in the system tray and choose **Settings**.
+
+## Keyboard shortcuts
+
+| Action | Default shortcut |
+| --- | --- |
+| Take a screenshot | `Ctrl+Alt+S` |
+| Start or stop recording | `Ctrl+Alt+R` |
+| Show or hide the toolbar | `Ctrl+Alt+H` |
+
+<details>
+<summary>Full screen, multiple displays, and editing</summary>
+
+- Before dragging, press `Enter` to select the screen under your pointer or `Alt+Enter` to select all screens.
+- While editing a screenshot, press `Ctrl+Z` to undo. Hold `Shift` while drawing an arrow to snap it to 45° increments.
+- Press `Enter` to finish typing or confirm the screenshot. Press `Esc` to clear the selection and again to exit.
+
+</details>
+
+## Updates
+
+When a new version is available, download `ticap.exe` from [Releases](https://github.com/realcp1018/ticap/releases). If you have TiCap installed, open the new file and confirm the update. TiCap keeps your settings.

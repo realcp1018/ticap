@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.event.created
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build TiCap for Windows x64
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          cmake --preset release && cmake --build --preset release
+
+      - name: Check executable size and version
+        run: |
+          $exe = Get-Item -LiteralPath bin/ticap.exe
+          if ($exe.Length -gt 500KB) { throw "ticap.exe exceeds 500 KiB." }
+          $info = $exe.VersionInfo
+          $version = $env:GITHUB_REF_NAME
+          $cache = Get-Content -LiteralPath bin/build/CMakeCache.txt
+          if ($cache -cnotcontains "CMAKE_PROJECT_VERSION:STATIC=$version") {
+            throw "The tag does not match the project version in CMakeLists.txt."
+          }
+          if ($info.ProductVersion -cne $version -or $info.FileVersion -cne "$version.0") {
+            throw "The executable version does not match the tag."
+          }
+
+      - name: Publish TiCap
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$env:GITHUB_REF_NAME" bin/ticap.exe --verify-tag --title "TiCap $env:GITHUB_REF_NAME" --generate-notes

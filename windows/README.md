@@ -51,10 +51,10 @@ dotnet tool install wix --version 5.0.2 --tool-path bin/wix --allow-roll-forward
 
 If WiX 5 is on PATH, run `.\windows\msi\pack.ps1` directly. Both presets put `ticap-x64.msi` beside `ticap.exe` in `bin/`. Release packages use the EXE's release version. Development builds use a separate upgrade code and a timestamp packed into the three MSI version fields.
 
-The MSI installs for the current user under `%LOCALAPPDATA%\TiCap (MSI)` or `%LOCALAPPDATA%\TiCap Dev (MSI)`. Windows Installer owns the executable, Start menu shortcut and path registration in `HKCU\Software\TiCap.MSI`. Only the registered executable skips the standalone installer. Both editions share preferences and recordings and only one copy runs at a time.
+Programs and Features lists the EXE installation as `TiCap` and the MSI as `TiCap (MSI)` or `TiCap Dev (MSI)`. The MSI uses the same name for its directory under `%LOCALAPPDATA%`, its shortcuts and its path registration in `HKCU\Software\TiCap.MSI`. Each installer blocks a new installation if the other method is already installed. Use the original installer for updates.
 
 Interactive installation lets the user choose a desktop shortcut, startup at sign-in and launch after installation. An upgrade shows the two app versions and preserves the existing desktop and Startup folder shortcuts. Silent installation skips the prompts and never launches TiCap. Uninstall removes the MSI shortcuts and registration and deletes the installation directory if empty. The EXE's Run entry is independent.
 
 Uninstall asks only the MSI executable at the target path to exit. If a capture or the Settings window is open, the uninstall stops before removing any files.
 
-To verify an upgrade, keep an earlier development MSI in another folder. With no development MSI installed, run `.\tests\msi.ps1 -PreviousMsi <path-to-older-msi>`. The test installs both development packages in order, checks their registrations and shortcuts, and uninstalls the test copy. Add `-Running` to start the upgraded app in the tray and verify it exits during uninstall.
+To verify an upgrade, keep an earlier development MSI in another folder. With no TiCap installation, run `.\tests\msi.ps1 -PreviousMsi <path-to-older-msi>`. The test installs both development packages in order, checks their registrations and shortcuts, and uninstalls the test copy. Add `-Running` to start the upgraded app in the tray and verify it exits during uninstall.

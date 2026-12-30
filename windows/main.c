@@ -125,8 +125,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     if (RegGetValueW(HKEY_CURRENT_USER, settingsKey, L"English", RRF_RT_REG_DWORD,
                      NULL, &useEnglish, &languageSize) != ERROR_SUCCESS)
         useEnglish = PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_CHINESE;
-    WCHAR target[MAX_PATH];
-    msi = isMsiInstallation();
+    WCHAR target[MAX_PATH], msiTarget[MAX_PATH];
+    BOOL hasMsi = findMsiInstallation(msiTarget, &msi);
     BOOL found = !msi && findInstallation(target, &installed);
     if (!lstrcmpW(args, L"--uninstall")) {
         int result = installed ? confirmUninstall(target, running) : 1;
@@ -134,6 +134,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
         return result;
     }
     WCHAR version[32];
+    if (hasMsi && !msi && !found) {
+        BOOL newer = !*args && updateAvailable(msiTarget, version);
+        if (newer || !running) {
+            if (!trayOnly)
+                showMsiNotice(newer ? version : NULL);
+            CloseHandle(singleton);
+            return 0;
+        }
+    }
     if (found && !installed && !*args && updateAvailable(target, version)) {
         HANDLE update = CreateMutexW(NULL, FALSE, L"Local\\TiCap.Update");
         if (!update || GetLastError() == ERROR_ALREADY_EXISTS) {

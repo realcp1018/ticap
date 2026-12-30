@@ -1,8 +1,8 @@
 #pragma once
 #include <windows.h>
 
-// Check whether Windows Installer owns the running copy.
-BOOL isMsiInstallation(void);
+// Locate the MSI installation, preferring the running copy when registered.
+BOOL findMsiInstallation(WCHAR target[MAX_PATH], BOOL *current);
 
 // Locate the per-user executable and report whether it is the running copy.
 BOOL findInstallation(WCHAR target[MAX_PATH], BOOL *current);

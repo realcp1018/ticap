@@ -7,6 +7,8 @@ INT_PTR setupDialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp, int initialFocus);
 INT_PTR installDialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp);
 // Show the installed and incoming versions before an update.
 INT_PTR CALLBACK updateProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp);
+// Explain why a standalone EXE cannot install over an MSI.
+void showMsiNotice(const WCHAR *version);
 
 BOOL offerInstall(HWND owner);
 const WCHAR *pendingInstallation(void);

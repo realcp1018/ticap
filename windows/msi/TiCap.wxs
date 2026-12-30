@@ -13,6 +13,7 @@
     <Property Id="TICAP_DESKTOP" Secure="yes" />
     <Property Id="TICAP_STARTUP" Secure="yes" />
     <Property Id="TICAP_LAUNCH" Secure="yes" />
+    <CustomAction Id="CheckInstall" BinaryRef="Actions" DllEntry="CheckInstall" />
     <CustomAction Id="StopTiCap" BinaryRef="Actions" DllEntry="StopTiCap" />
     <CustomAction Id="PrepareWizard" BinaryRef="Actions" DllEntry="PrepareWizard" />
     <CustomAction Id="KeepShortcuts" BinaryRef="Actions" DllEntry="KeepShortcuts" />
@@ -69,11 +70,13 @@
     </UI>
 
     <InstallUISequence>
+      <Custom Action="CheckInstall" Before="CostInitialize" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT REMOVE" />
       <Custom Action="PrepareWizard" Before="SetupDlg" Condition="UILevel = 5 AND NOT Installed AND NOT REMOVE" />
       <Show Dialog="SetupDlg" Before="CostFinalize" Condition="UILevel = 5 AND NOT Installed AND NOT REMOVE" />
       <Show Dialog="ProgressDlg" Before="ExecuteAction" Condition="UILevel = 5 AND NOT Installed AND NOT REMOVE" />
     </InstallUISequence>
     <InstallExecuteSequence>
+      <Custom Action="CheckInstall" Before="CostInitialize" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT REMOVE" />
       <Custom Action="KeepShortcuts" Before="CostFinalize" Condition="WIX_UPGRADE_DETECTED AND NOT Installed" />
       <Custom Action="StopTiCap" Before="InstallValidate" Condition="Installed AND $TiCap = 2 AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="LaunchTiCap" After="InstallFinalize"

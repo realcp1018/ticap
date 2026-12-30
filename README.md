@@ -17,10 +17,10 @@ TiCap copies each screenshot or recording by default. **Switch back to your chat
 
 Download either Windows x64 package from [Releases](https://github.com/realcp1018/ticap/releases).
 
-| Installation method | Getting started |
-| --- | --- |
-| **EXE** | Double-click `ticap.exe`. Choose **Install** to set up TiCap or **Not now** to use it without installing it. |
-| **MSI** | Double-click `ticap-x64.msi`. Choose whether to create a desktop shortcut, launch at sign-in, and open TiCap after installation. Click **Install**. You can find TiCap by searching the Start menu. |
+| Installation method | Name in Programs and Features | Getting started |
+| --- | --- | --- |
+| **EXE** | `TiCap` | Double-click `ticap.exe`. Choose **Install** to set up TiCap or **Not now** to use it without installing it. |
+| **MSI** | `TiCap (MSI)` | Double-click `ticap-x64.msi`. Choose whether to create a desktop shortcut, launch at sign-in, and open TiCap after installation. Click **Install**. You can find TiCap by searching the Start menu. |
 
 **Not now** applies only to the current session. While TiCap is running, double-clicking `ticap.exe` again just brings back the toolbar. If you quit TiCap from the system tray, the installation prompt returns the next time you open `ticap.exe`. To install TiCap right away, right-click the tray icon and choose **Settings → Install TiCap…**.
 
@@ -61,6 +61,8 @@ TiCap saves recordings as MP4 files in `Videos\TiCap` by default. To change the 
 </details>
 
 ## Updates
+
+Use the same installation method for updates. To switch between EXE and MSI, uninstall TiCap first.
 
 **EXE** users can download `ticap.exe` from [Releases](https://github.com/realcp1018/ticap/releases). If you have TiCap installed, open the new file and confirm the update. TiCap keeps your settings.
 

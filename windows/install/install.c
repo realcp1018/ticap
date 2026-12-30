@@ -29,16 +29,23 @@ static BOOL currentExecutable(WCHAR path[MAX_PATH]) {
 }
 
 // Match the running file, so an MSI never redirects to or updates the standalone copy.
-BOOL isMsiInstallation(void) {
+BOOL findMsiInstallation(WCHAR target[MAX_PATH], BOOL *current) {
     const WCHAR *names[] = {L"TiCap (MSI)", L"TiCap Dev (MSI)"};
     WCHAR path[MAX_PATH], source[MAX_PATH];
+    *current = FALSE;
+    target[0] = 0;
     for (int i = 0; i < ARRAYSIZE(names); ++i) {
         DWORD bytes = sizeof(path);
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\TiCap.MSI", names[i], RRF_RT_REG_SZ,
-                         NULL, path, &bytes) == ERROR_SUCCESS && currentExecutable(source) && !lstrcmpiW(path, source))
+                         NULL, path, &bytes) != ERROR_SUCCESS || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+            continue;
+        *current = currentExecutable(source) && !lstrcmpiW(path, source);
+        if (!*target || *current)
+            lstrcpyW(target, path);
+        if (*current)
             return SUCCEEDED(StringCchPrintfW(msiShortcut, ARRAYSIZE(msiShortcut), L"%s.lnk", names[i]));
     }
-    return FALSE;
+    return *target != 0;
 }
 
 // Check the installed file without creating any directories or relying on a past choice.
@@ -248,6 +255,10 @@ static BOOL registerUninstall(const WCHAR *target, const WCHAR *directory) {
 
 // Install for this account only. Roll back only files created by this attempt.
 const WCHAR *installTiCap(BOOL desktop, BOOL startup, WCHAR target[MAX_PATH]) {
+    BOOL current;
+    if (findMsiInstallation(target, &current))
+        return UI("已通过 MSI 安装 TiCap。如需改用 EXE，请先卸载当前版本。",
+                  "TiCap is installed via MSI. Uninstall it before switching to EXE.");
     WCHAR source[MAX_PATH], directory[MAX_PATH], startLink[MAX_PATH] = L"", desktopLink[MAX_PATH] = L"";
     if (!currentExecutable(source) ||
         !userPath(&FOLDERID_UserProgramFiles, KF_FLAG_CREATE, L"TiCap", directory) ||

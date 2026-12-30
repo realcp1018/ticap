@@ -24,6 +24,17 @@ static UINT cancelSetup(MSIHANDLE session, const WCHAR *message) {
     return ERROR_INSTALL_USEREXIT;
 }
 
+// Refuse a second installation method before either wizard or silent setup proceeds.
+__declspec(dllexport) UINT __stdcall CheckInstall(MSIHANDLE session) {
+    WCHAR path[MAX_PATH];
+    BOOL current;
+    if (!findInstallation(path, &current))
+        return ERROR_SUCCESS;
+    loadLanguage();
+    return cancelSetup(session, UI("已通过 EXE 安装 TiCap。请使用 EXE 更新。如需改用 MSI，请先卸载当前版本。",
+                                   "TiCap is installed via EXE. Use the EXE to update, or uninstall TiCap before switching to MSI."));
+}
+
 // Close the registered MSI copy before Windows Installer checks for locked files.
 __declspec(dllexport) UINT __stdcall StopTiCap(MSIHANDLE session) {
     WCHAR path[MAX_PATH];

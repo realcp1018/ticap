@@ -3,6 +3,20 @@
 #include "resources/resource.h"
 #include "ui/dialog_controls.h"
 #include "ticap_version.h"
+#include <strsafe.h>
+
+// Direct standalone downloads to the matching MSI without replacing its files.
+void showMsiNotice(const WCHAR *version) {
+    WCHAR message[256];
+    const WCHAR *text = UI("已通过 MSI 安装 TiCap。请使用 MSI 安装包更新。如需改用 EXE，请先卸载当前版本。",
+                           "TiCap is installed via MSI. Use an MSI to update, or uninstall TiCap before switching to EXE.");
+    if (version && SUCCEEDED(StringCchPrintfW(message, ARRAYSIZE(message),
+            UI("已通过 MSI 安装 TiCap %s。要更新到 %s，请下载对应的 MSI 安装包。",
+               "TiCap %s is installed via MSI. To update to %s, download the matching MSI package."),
+            version, L"" TICAP_VERSION)))
+        text = message;
+    MessageBoxW(NULL, text, L"TiCap", MB_ICONINFORMATION);
+}
 
 // Share the title, controls and keyboard behavior of the setup dialogs.
 INT_PTR setupDialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp, int initialFocus) {

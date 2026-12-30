@@ -2,6 +2,7 @@
 #include <math.h>
 
 enum { TOOLBAR_HEIGHT = 38, TOOLBAR_GAP = 6, TOOLBAR_INSET = 16 };
+enum { HINT_PADDING = 16, HINT_CLOSE_WIDTH = 42 };
 
 // All edges use screen coordinates with Y increasing downwards.
 typedef struct { double left, top, right, bottom; } ToolbarRect;

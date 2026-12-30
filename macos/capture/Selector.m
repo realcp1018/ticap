@@ -33,6 +33,9 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
 @interface TCCanvas : NSView
 @property(weak) TCSelector *selector;
 @property(strong) TCDisplay *display;
+@property(strong) NSButton *closeButton;
+@property(strong) NSAttributedString *hint;
+@property NSRect hintBounds;
 @end
 
 @implementation TCCanvas
@@ -40,11 +43,57 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
 // Start a drag on the first press even when another display owns keyboard focus.
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 
+// Use the same cancellation path as a right-click on the canvas.
+- (void)cancelSelection:(NSButton *)sender { [self.selector cancel]; }
+
+// Use a native button so a press on the cross never begins a drag on the canvas.
+- (void)prepareHint {
+    BOOL recording = self.selector.recording;
+    NSString *prompt = recording ? TCLabel(@"框选录屏", @"Drag to record") : TCLabel(@"框选截图", @"Drag to select");
+    NSString *shortcuts = recording ?
+        TCLabel(@"  ·  Return 当前屏幕录屏  ·  ⌥Return 所有屏幕录屏", @"  ·  Return current screen  ·  ⌥Return all screens") :
+        TCLabel(@"  ·  Return 选中当前屏幕  ·  ⌥Return 选中所有屏幕", @"  ·  Return current screen  ·  ⌥Return all screens");
+    NSString *cancel = TCLabel(@"ESC 或右键取消", @"ESC or right-click to cancel");
+    NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:14],
+                            NSForegroundColorAttributeName:NSColor.whiteColor};
+    CGFloat extra = 2 * HINT_PADDING + HINT_CLOSE_WIDTH;
+    NSString *text = [NSString stringWithFormat:@"%@%@  ·  %@", prompt, shortcuts, cancel];
+    if ([text sizeWithAttributes:style].width + extra > NSWidth(self.bounds)) {
+        text = [NSString stringWithFormat:@"%@  ·  %@", prompt, cancel];
+        if ([text sizeWithAttributes:style].width + extra > NSWidth(self.bounds))
+            text = cancel;
+    }
+    self.hint = [[NSAttributedString alloc] initWithString:text attributes:style];
+    CGFloat width = ceil(self.hint.size.width) + extra;
+    self.hintBounds = NSMakeRect(round(NSMidX(self.bounds) - width / 2), NSMaxY(self.bounds) - 88, width, TOOLBAR_HEIGHT);
+    NSString *label = recording ? TCLabel(@"取消录屏", @"Cancel recording") : TCLabel(@"取消截图", @"Cancel screenshot");
+    NSImage *icon = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:label];
+    self.closeButton = [NSButton buttonWithImage:icon target:self action:@selector(cancelSelection:)];
+    self.closeButton.bordered = NO;
+    self.closeButton.contentTintColor = NSColor.systemRedColor;
+    self.closeButton.frame = NSMakeRect(NSMaxX(self.hintBounds) - HINT_CLOSE_WIDTH, NSMinY(self.hintBounds),
+                                       HINT_CLOSE_WIDTH, TOOLBAR_HEIGHT);
+    self.closeButton.hidden = YES;
+    [self addSubview:self.closeButton];
+}
+
+// Keep the button and the painted hint on the same display and out of the editor.
+- (void)viewWillDraw {
+    BOOL hidden = !self.window.isKeyWindow || !NSIsEmptyRect(self.selector.area);
+    if (self.closeButton.hidden != hidden) {
+        self.closeButton.hidden = hidden;
+        [self.window invalidateCursorRectsForView:self];
+    }
+    [super viewWillDraw];
+}
+
 // Limit the brush cursor to the part of the selection on this display.
 - (void)resetCursorRects {
     TCSelector *selector = self.selector;
     if (!selector.brushCursor) {
         [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor];
+        if (!self.closeButton.hidden)
+            [self addCursorRect:self.closeButton.frame cursor:NSCursor.pointingHandCursor];
         return;
     }
     NSRect frame = self.display.frame;
@@ -77,20 +126,13 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
         }
         [NSColor.systemMintColor setStroke];
         [NSBezierPath strokeRect:NSInsetRect(local, 0.5, 0.5)];
-    } else if (NSIsEmptyRect(area) && self.window.isKeyWindow) {
-        NSString *text = selector.recording ?
-            TCLabel(@"框选录屏  ·  Return 当前屏幕录屏  ·  ⌥Return 所有屏幕录屏  ·  Esc 取消",
-                    @"Drag to record  ·  Return current screen  ·  ⌥Return all screens  ·  Esc cancel") :
-            TCLabel(@"框选截图  ·  Return 选中当前屏幕  ·  ⌥Return 选中所有屏幕  ·  Esc 取消",
-                    @"Drag to select  ·  Return current screen  ·  ⌥Return all screens  ·  Esc cancel");
-        NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:14],
-                                NSForegroundColorAttributeName:NSColor.whiteColor};
-        NSSize size = [text sizeWithAttributes:style];
-        NSRect box = NSMakeRect(NSMidX(self.bounds) - size.width / 2 - 16, NSMaxY(self.bounds) - 88,
-                                size.width + 32, size.height + 18);
+    } else if (!self.closeButton.hidden) {
+        NSRect box = self.hintBounds;
         [[NSColor colorWithRed:0.18 green:0.24 blue:0.32 alpha:0.98] setFill];
         [[NSBezierPath bezierPathWithRoundedRect:box xRadius:12 yRadius:12] fill];
-        [text drawAtPoint:NSMakePoint(box.origin.x + 16, box.origin.y + 9) withAttributes:style];
+        [[NSColor colorWithWhite:1 alpha:0.24] setFill];
+        NSRectFill(NSMakeRect(NSMinX(self.closeButton.frame), NSMinY(box) + 10, 1, 18));
+        [self.hint drawAtPoint:NSMakePoint(NSMinX(box) + HINT_PADDING, round(NSMidY(box) - self.hint.size.height / 2))];
     }
 }
 
@@ -291,6 +333,7 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
         view.selector = self;
         view.display = display;
         window.contentView = view;
+        [view prepareHint];
         [window setFrame:display.frame display:NO];
         [window orderFrontRegardless];
         [self.windows addObject:window];

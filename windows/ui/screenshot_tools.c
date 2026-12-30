@@ -135,14 +135,16 @@ static BOOL checked(int id) {
 // Paint the icons as geometry at four times the logical resolution.
 static void drawButton(HDC dc, Button b, BOOL hover) {
     int id = b.id, x = b.left + b.width / 2, y = TOOLBAR_HEIGHT / 2;
+    if (id == CANCEL_SHOT) {
+        drawToolbarClose(dc, x, hover);
+        return;
+    }
     BOOL selected = checked(id);
     COLORREF ink = RGB(238, 244, 252);
     if (id == UNDO && !canUndo) {
         ink = RGB(138, 154, 174);
         hover = FALSE;
-    } else if (id == CANCEL_SHOT)
-        ink = RGB(255, 148, 148);
-    else if (id == COPY_SHOT || selected)
+    } else if (id == COPY_SHOT || selected)
         ink = toolbarMint;
     if (selected || hover) {
         int radius = min(15, (b.width - 2) / 2);
@@ -202,11 +204,6 @@ static void drawButton(HDC dc, Button b, BOOL hover) {
             POINT turn[] = {{x-9,y-2}, {x+4,y-2}, {x+9,y-2}, {x+9,y+8}};
             Polyline(dc, arrow, ARRAYSIZE(arrow));
             PolyBezier(dc, turn, ARRAYSIZE(turn));
-        } else if (id == CANCEL_SHOT) {
-            MoveToEx(dc, x - 6, y - 6, NULL);
-            LineTo(dc, x + 6, y + 6);
-            MoveToEx(dc, x + 6, y - 6, NULL);
-            LineTo(dc, x - 6, y + 6);
         } else if (id == COPY_SHOT) {
             POINT tick[] = {{x-9,y}, {x-3,y+6}, {x+9,y-7}};
             Polyline(dc, tick, ARRAYSIZE(tick));

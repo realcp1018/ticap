@@ -11,10 +11,10 @@
 enum { CAPTURE_CANCEL, CAPTURE_SCREEN, CAPTURE_REGION };
 enum { SELECTION_BORDER = 2 };
 static HWND owner;
-static BOOL restore, recording, tooSmall, editing;
+static BOOL restore, recording, tooSmall, editing, closeHot, closePressed;
 static HDC desktop;
 static HBITMAP frame;
-static RECT bounds, selection, hintBounds;
+static RECT bounds, selection, hintBounds, closeBounds;
 static POINT start, startLimit;
 
 // Use the pointer's monitor for full-desktop captures spanning multiple displays.
@@ -108,7 +108,7 @@ static void drawSelectionHint(HDC target, int center, int top, int dpi) {
         recording ? UI("框选录屏", "Drag to record") : UI("框选截图", "Drag to select a screenshot"),
         L"   ·   ", L"Enter", recording ? UI(" 当前屏幕录屏", " to record current screen") : UI(" 选中当前屏幕", " to select current screen"),
         L"   ·   ", L"Alt+Enter", recording ? UI(" 所有屏幕录屏", " to record all screens") : UI(" 选中所有屏幕", " to select all screens"),
-        L"   ·   ", L"Esc", UI(" 取消", " to cancel")
+        L"   ·   ", L"ESC", UI(" 或右键取消", " or right-click to cancel")
     };
     if (tooSmall)
         parts[0] = UI("录屏区域过小，请重新框选", "Region too small. Drag again");
@@ -120,24 +120,44 @@ static void drawSelectionHint(HDC target, int center, int top, int dpi) {
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
     SelectObject(dc, font);
     SIZE sizes[ARRAYSIZE(parts)];
-    int padding = 16, width = 2 * padding;
+    int width = 2 * HINT_PADDING + HINT_CLOSE_WIDTH;
     for (int i = 0; i < ARRAYSIZE(parts); ++i) {
         GetTextExtentPoint32W(dc, parts[i], lstrlenW(parts[i]), &sizes[i]);
         width += sizes[i].cx;
+    }
+    // Drop the screen shortcuts first, then the prompt if only the cancel controls fit.
+    int available = MulDiv(GetSystemMetrics(SM_CXSCREEN), 96, dpi);
+    int cancel = ARRAYSIZE(parts) - 3;
+    if (width > available) {
+        for (int i = 1; i < cancel; ++i) {
+            width -= sizes[i].cx;
+            sizes[i].cx = 0;
+        }
+        if (width > available) {
+            width -= sizes[0].cx + sizes[cancel].cx;
+            sizes[0].cx = sizes[cancel].cx = 0;
+        }
     }
     HBITMAP bitmap = CreateCompatibleBitmap(target, width * 4, TOOLBAR_HEIGHT * 4);
     SelectObject(dc, bitmap);
     drawToolbarFrame(dc, width);
     SetBkMode(dc, TRANSPARENT);
-    int x = padding;
+    int x = HINT_PADDING;
     for (int i = 0; i < ARRAYSIZE(parts); ++i) {
+        if (!sizes[i].cx)
+            continue;
         SetTextColor(dc, i % 3 == 2 ? toolbarMint : RGB(255, 255, 255));
         TextOutW(dc, x, (TOOLBAR_HEIGHT - sizes[i].cy) / 2, parts[i], lstrlenW(parts[i]));
         x += sizes[i].cx;
     }
+    int split = width - HINT_CLOSE_WIDTH;
+    SetDCBrushColor(dc, RGB(92, 112, 135));
+    Rectangle(dc, split, 10, split + 1, 28);
+    drawToolbarClose(dc, split + HINT_CLOSE_WIDTH / 2, closeHot);
     int w = MulDiv(width, dpi, 96), h = MulDiv(TOOLBAR_HEIGHT, dpi, 96);
     int left = center - w / 2, corner = MulDiv(TOOLBAR_CORNER, dpi, 96);
     SetRect(&hintBounds, left, top, left + w, top + h);
+    SetRect(&closeBounds, left + MulDiv(split, dpi, 96), top, left + w, top + h);
     int saved = SaveDC(target);
     HRGN region = CreateRoundRectRgn(left, top, left + w + 1, top + h + 1, corner, corner);
     ExtSelectClipRgn(target, region, RGN_AND);
@@ -289,23 +309,50 @@ static LRESULT CALLBACK selectProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PAINT:
         drawPreview(hwnd);
         return 0;
+    case WM_SETCURSOR:
+        if (!editing && closeHot) {
+            SetCursor(LoadCursorW(NULL, IDC_HAND));
+            return TRUE;
+        }
+        break;
     case WM_LBUTTONDOWN:
         start = (POINT){GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        startLimit = dragLimit(start);
-        if (tooSmall)
-            InvalidateRect(hwnd, &hintBounds, FALSE);
-        tooSmall = FALSE;
+        closePressed = IsRectEmpty(&selection) && PtInRect(&closeBounds, start);
         SetCapture(hwnd);
+        if (closePressed)
+            return 0;
+        startLimit = dragLimit(start);
+        if (tooSmall) {
+            RECT hint = {0, hintBounds.top, bounds.right, hintBounds.bottom};
+            InvalidateRect(hwnd, &hint, FALSE);
+        }
+        tooSmall = FALSE;
         return 0;
     case WM_MOUSEMOVE:
-        if (GetCapture() == hwnd) {
+        if (GetCapture() == hwnd && !closePressed) {
             RECT previous = selection;
             selectTo(lp);
             invalidateDrag(hwnd, previous);
+        } else {
+            POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            BOOL hot = IsRectEmpty(&selection) && PtInRect(&closeBounds, p);
+            if (hot != closeHot) {
+                closeHot = hot;
+                SetCursor(hot ? LoadCursorW(NULL, IDC_HAND) : selectionCursor());
+                InvalidateRect(hwnd, &closeBounds, FALSE);
+            }
         }
         return 0;
     case WM_LBUTTONUP:
         if (GetCapture() == hwnd) {
+            if (closePressed) {
+                POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                closePressed = FALSE;
+                ReleaseCapture();
+                if (PtInRect(&closeBounds, p))
+                    SendMessageW(hwnd, WM_CLOSE, CAPTURE_CANCEL, 0);
+                return 0;
+            }
             RECT previous = selection;
             selectTo(lp);
             ReleaseCapture();
@@ -367,7 +414,7 @@ void selectDesktop(HWND toolbar, BOOL fullScreen, BOOL video) {
         return;
     dismissCaptureNotice();
     recording = video;
-    tooSmall = FALSE;
+    tooSmall = closeHot = closePressed = FALSE;
     owner = toolbar;
     restore = IsWindowVisible(toolbar);
     if (restore)
@@ -395,6 +442,7 @@ void selectDesktop(HWND toolbar, BOOL fullScreen, BOOL video) {
     if (!fullScreen)
         SetRectEmpty(&selection);
     SetRectEmpty(&hintBounds);
+    SetRectEmpty(&closeBounds);
     desktop = CreateCompatibleDC(NULL);
     if (!desktop || !SelectObject(desktop, frame)) {
         finish(CAPTURE_CANCEL, TRUE, NULL);

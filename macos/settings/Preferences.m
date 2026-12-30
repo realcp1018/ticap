@@ -1,17 +1,7 @@
+#import "Preferences.h"
+#import "Hotkeys.h"
 #import "TiCap.h"
-#import <Carbon/Carbon.h>
 #import <ServiceManagement/ServiceManagement.h>
-
-// Use the app's preferred language for menus, controls and feedback.
-NSString *TCLabel(NSString *chinese, NSString *english) {
-    NSString *language = NSBundle.mainBundle.preferredLocalizations.firstObject;
-    return [language hasPrefix:@"zh"] ? chinese : english;
-}
-
-// Read the shared build stamp or the release version from the application bundle.
-NSString *TCVersion(void) {
-    return [NSBundle.mainBundle objectForInfoDictionaryKey:@"TiCapVersion"] ?: @"";
-}
 
 // Keep an explicit destination or use the current user's Movies folder.
 NSURL *TCMovieFolder(void) {
@@ -28,132 +18,36 @@ BOOL TCCopyMovies(void) {
     return ![NSUserDefaults.standardUserDefaults boolForKey:@"SkipMovieClipboard"];
 }
 
-@interface TCPreferences ()
-- (void)handleShortcut:(TCAction)action;
-@end
+// Match the Windows retention range and default.
+static NSInteger retentionDays(void) {
+    NSInteger days = [NSUserDefaults.standardUserDefaults integerForKey:@"CleanupDays"];
+    return days >= 1 && days <= 365 ? days : 7;
+}
 
-// Carbon hotkeys need no global event tap or Accessibility permission.
-static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *context) {
-    EventHotKeyID key;
-    OSStatus result = GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL,
-                                         sizeof(key), NULL, &key);
-    if (result != noErr || key.signature != 'TCAP')
-        return eventNotHandledErr;
-    TCPreferences *preferences = (__bridge TCPreferences *)context;
-    [preferences handleShortcut:key.id];
-    return noErr;
+// Report disabled cleanup without losing the interval shown in Settings.
+NSInteger TCCleanupDays(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"CleanOnStartup"] ? retentionDays() : 0;
 }
 
 @implementation TCPreferences {
-    EventHotKeyRef _keys[4];
+    TCHotkeys *_hotkeys;
     NSWindow *_window;
-    NSTextField *_folder;
-    NSButton *_binding;
-    id _monitor;
+    NSTextField *_folder, *_days;
 }
 
-// Resolve one binding from defaults without changing a previously saved combination.
-- (NSDictionary *)binding:(TCAction)action {
-    NSString *key = [NSString stringWithFormat:@"Shortcut%ld", (long)action];
-    NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:key];
-    if (saved)
-        return saved;
-    NSArray *codes = @[@(kVK_ANSI_S), @(kVK_ANSI_R), @(kVK_ANSI_H)];
-    return @{@"key":codes[action - 1], @"mods":@(controlKey | optionKey),
-             @"name":@[@"⌃⌥S", @"⌃⌥R", @"⌃⌥H"][action - 1]};
+// Share the application's active shortcuts with the settings window.
+- (instancetype)initWithHotkeys:(TCHotkeys *)hotkeys {
+    if ((self = [super init]))
+        _hotkeys = hotkeys;
+    return self;
 }
 
-// Show a conflict explicitly if a different application registered the key first.
-- (NSString *)shortcut:(TCAction)action {
-    NSString *label = [self binding:action][@"name"];
-    return _keys[action] ? label : [label stringByAppendingString:@" ⚠"];
-}
-
-// Reserve a new combination before replacing the current one.
-- (BOOL)registerKey:(TCAction)action binding:(NSDictionary *)value {
-    EventHotKeyID identifier = {'TCAP', (UInt32)action};
-    EventHotKeyRef ref = NULL;
-    if (RegisterEventHotKey([value[@"key"] unsignedIntValue], [value[@"mods"] unsignedIntValue],
-                            identifier, GetApplicationEventTarget(), 0, &ref) != noErr)
-        return NO;
-    if (_keys[action])
-        UnregisterEventHotKey(_keys[action]);
-    _keys[action] = ref;
-    return YES;
-}
-
-// Register only the three named shortcuts, including while the toolbar is hidden.
-- (void)registerShortcuts {
-    EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
-    InstallApplicationEventHandler(hotkey, 1, &type, (__bridge void *)self, NULL);
-    for (NSInteger i = TCShot; i <= TCToggle; ++i)
-        [self registerKey:i binding:[self binding:i]];
-}
-
-// Stop listening for a replacement key when the sheet loses focus or closes.
-- (void)endBinding {
-    if (_monitor)
-        [NSEvent removeMonitor:_monitor];
-    _monitor = nil;
-    if (_binding)
-        _binding.title = [self shortcut:_binding.tag];
-    _binding = nil;
-}
-
-// A shortcut already registered by TiCap should not start capture while rebinding.
-- (void)handleShortcut:(TCAction)action {
-    if (!_binding)
-        self.action(action);
-    else if (_binding.tag == action)
-        [self endBinding];
-    else {
-        NSBeep();
-        _binding.title = TCLabel(@"快捷键冲突", @"Shortcut in use");
-    }
-}
-
-// Accept a modified alphanumeric shortcut and provide feedback on conflicts.
-- (void)chooseShortcut:(NSButton *)button {
-    [self endBinding];
-    _binding = button;
-    button.title = TCLabel(@"按下新快捷键", @"Press shortcut");
-    __weak TCPreferences *weakSelf = self;
-    _monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
-        TCPreferences *prefs = weakSelf;
-        if (!prefs)
-            return event;
-        if (event.keyCode != kVK_Escape) {
-            NSString *letter = event.charactersIgnoringModifiers.uppercaseString;
-            NSEventModifierFlags flags = event.modifierFlags;
-            UInt32 mods = 0;
-            NSMutableString *name = [NSMutableString string];
-            if (flags & NSEventModifierFlagControl) { mods |= controlKey; [name appendString:@"⌃"]; }
-            if (flags & NSEventModifierFlagOption) { mods |= optionKey; [name appendString:@"⌥"]; }
-            if (flags & NSEventModifierFlagCommand) { mods |= cmdKey; [name appendString:@"⌘"]; }
-            if (!mods || letter.length != 1 || ![NSCharacterSet.alphanumericCharacterSet characterIsMember:[letter characterAtIndex:0]]) {
-                NSBeep();
-                return nil;
-            }
-            if (flags & NSEventModifierFlagShift) { mods |= shiftKey; [name appendString:@"⇧"]; }
-            [name appendString:letter];
-            NSDictionary *binding = @{@"key":@(event.keyCode), @"mods":@(mods), @"name":name};
-            if ([prefs registerKey:button.tag binding:binding]) {
-                NSString *key = [NSString stringWithFormat:@"Shortcut%ld", (long)button.tag];
-                [NSUserDefaults.standardUserDefaults setObject:binding forKey:key];
-            } else {
-                NSBeep();
-                button.title = TCLabel(@"快捷键冲突", @"Shortcut in use");
-                return nil;
-            }
-        }
-        [prefs endBinding];
-        return nil;
-    }];
-}
+// Suppress global actions while settings or its folder picker owns keyboard focus.
+- (BOOL)isActive { return [_window isKeyWindow] || [_window.attachedSheet isKeyWindow]; }
 
 // Choose a folder for future recordings or restore the default destination.
 - (void)chooseFolder:(NSButton *)sender {
-    [self endBinding];
+    [_hotkeys endBinding];
     if (sender.tag == 1) {
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"MovieFolder"];
         _folder.stringValue = TCMovieFolder().path;
@@ -178,6 +72,37 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *context) 
     [NSUserDefaults.standardUserDefaults setBool:sender.state != NSControlStateValueOn forKey:@"SkipMovieClipboard"];
 }
 
+// Leave the saved interval intact when cleanup is disabled.
+- (void)toggleCleanup:(NSButton *)sender {
+    _days.enabled = sender.state == NSControlStateValueOn;
+    [NSUserDefaults.standardUserDefaults setBool:_days.enabled forKey:@"CleanOnStartup"];
+}
+
+// Step the field editor's current value and let Return or focus loss save it.
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)input doCommandBySelector:(SEL)command {
+    if (control != _days || (command != @selector(moveUp:) && command != @selector(moveDown:)))
+        return NO;
+    NSInteger days = input.string.intValue;
+    days += command == @selector(moveUp:) ? 1 : -1;
+    [input insertText:@(MAX(1, MIN(365, days))).stringValue replacementRange:NSMakeRange(0, input.string.length)];
+    [input selectAll:nil];
+    return YES;
+}
+
+// Reject partial numbers and restore the previous interval on invalid input.
+- (void)saveRetention:(NSTextField *)sender {
+    NSInteger days = sender.integerValue;
+    if (days >= 1 && days <= 365 && [sender.stringValue rangeOfString:@"^[0-9]{1,3}$"
+        options:NSRegularExpressionSearch].location != NSNotFound) {
+        [NSUserDefaults.standardUserDefaults setInteger:days forKey:@"CleanupDays"];
+    } else {
+        sender.integerValue = retentionDays();
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = TCLabel(@"请输入 1 到 365 之间的整数", @"Enter a whole number from 1 to 365.");
+        [alert beginSheetModalForWindow:_window completionHandler:nil];
+    }
+}
+
 // Ask macOS to manage launch at login for this application bundle.
 - (void)login:(NSButton *)sender {
     SMAppService *service = SMAppService.mainAppService;
@@ -194,19 +119,35 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *context) 
 }
 
 // Release temporary keyboard handling when the settings window loses focus.
-- (void)windowDidResignKey:(NSNotification *)note { [self endBinding]; }
+- (void)windowDidResignKey:(NSNotification *)note { [_hotkeys endBinding]; }
+
+// End active retention editing before the settings window closes.
+- (BOOL)windowShouldClose:(NSWindow *)window {
+    [window makeFirstResponder:nil];
+    return !window.attachedSheet;
+}
 
 // Hide settings before capturing the desktop.
 - (void)hide {
-    [self endBinding];
+    [_hotkeys endBinding];
     [_window orderOut:nil];
+}
+
+// Rebuild the settings labels while keeping registered shortcuts alive.
+- (void)refreshLanguage {
+    BOOL visible = _window.visible;
+    [self hide];
+    [_window close];
+    _window = nil;
+    if (visible)
+        [self show];
 }
 
 // Build a small native settings panel once, preserving user choices between launches.
 - (void)show {
     [NSApp activate];
     if (!_window) {
-        _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 430, 306)
+        _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 430, 342)
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
             backing:NSBackingStoreBuffered defer:NO];
         _window.title = [NSString stringWithFormat:@"TiCap %@ · %@", TCVersion(), TCLabel(@"设置", @"Settings")];
@@ -218,16 +159,7 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *context) 
         stack.alignment = NSLayoutAttributeLeading;
         stack.spacing = 10;
         stack.edgeInsets = NSEdgeInsetsMake(18, 22, 18, 22);
-        NSArray *names = @[TCLabel(@"截图", @"Screenshot"), TCLabel(@"开始或停止录屏", @"Start or stop recording"),
-                           TCLabel(@"切换浮窗", @"Toggle toolbar")];
-        for (NSInteger i = TCShot; i <= TCToggle; ++i) {
-            NSTextField *label = [NSTextField labelWithString:names[i - 1]];
-            [label.widthAnchor constraintEqualToConstant:200].active = YES;
-            NSButton *button = [NSButton buttonWithTitle:[self shortcut:i] target:self action:@selector(chooseShortcut:)];
-            button.tag = i;
-            [button.widthAnchor constraintEqualToConstant:155].active = YES;
-            [stack addArrangedSubview:[NSStackView stackViewWithViews:@[label, button]]];
-        }
+        [_hotkeys addRowsTo:stack];
         _folder = [NSTextField labelWithString:TCMovieFolder().path];
         _folder.lineBreakMode = NSLineBreakByTruncatingMiddle;
         [_folder.widthAnchor constraintEqualToConstant:380].active = YES;
@@ -241,6 +173,20 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *context) 
             target:self action:@selector(copyMovies:)];
         copy.state = TCCopyMovies();
         [stack addArrangedSubview:copy];
+        NSButton *cleanup = [NSButton checkboxWithTitle:TCLabel(@"启动时将超过", @"At startup, trash recordings older than")
+            target:self action:@selector(toggleCleanup:)];
+        cleanup.state = [NSUserDefaults.standardUserDefaults boolForKey:@"CleanOnStartup"];
+        _days = [NSTextField textFieldWithString:@""];
+        _days.delegate = self;
+        _days.integerValue = retentionDays();
+        _days.enabled = cleanup.state == NSControlStateValueOn;
+        _days.alignment = NSTextAlignmentCenter;
+        _days.target = self;
+        _days.action = @selector(saveRetention:);
+        [_days.cell setSendsActionOnEndEditing:YES];
+        [_days.widthAnchor constraintEqualToConstant:44].active = YES;
+        NSTextField *suffix = [NSTextField labelWithString:TCLabel(@"天的录屏移至废纸篓", @"days")];
+        [stack addArrangedSubview:[NSStackView stackViewWithViews:@[cleanup, _days, suffix]]];
         NSButton *login = [NSButton checkboxWithTitle:TCLabel(@"登录时启动", @"Launch at login") target:self action:@selector(login:)];
         login.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled;
         [stack addArrangedSubview:login];

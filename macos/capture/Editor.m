@@ -1,25 +1,11 @@
+#import "Editor.h"
+#import "Desktop.h"
 #import "TiCap.h"
-#include "../../common/arrow.h"
-
-// Use the same filled outline for the toolbar icon and the draggable annotation.
-static NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, NSSize bounds) {
-    ArrowPoint points[ARROW_POINTS];
-    int count = arrowOutline(points, (ArrowPoint){start.x, start.y}, (ArrowPoint){tip.x, tip.y},
-                             width, snap, (ArrowPoint){bounds.width, bounds.height});
-    if (!count)
-        return nil;
-    NSBezierPath *path = [NSBezierPath bezierPath];
-    [path moveToPoint:NSMakePoint(points[0].x, points[0].y)];
-    for (int i = 1; i < count; ++i)
-        [path lineToPoint:NSMakePoint(points[i].x, points[i].y)];
-    [path closePath];
-    return path;
-}
 
 @interface TCMark : NSObject
 @property TCTool kind;
 @property BOOL oval;
-@property CGFloat size;
+@property CGFloat size, grain;
 @property(strong) NSColor *color;
 @property(strong) NSBezierPath *path;
 @property(strong) NSImage *pixels;
@@ -33,6 +19,17 @@ static NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL
 // Recover the field frame in screen coordinates, even after the crop has moved.
 - (NSRect)textFrame {
     return NSInsetRect(NSOffsetRect(self.rect, self.crop.origin.x, self.crop.origin.y), -3, -1);
+}
+
+// Sample the original crop before this stroke, including any revised earlier marks.
+- (BOOL)sampleMosaic:(NSImage *)source {
+    if (!source)
+        return NO;
+    self.pixels = TCBitmap(self.crop.size, 1 / self.grain, ^{
+        NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationHigh;
+        [source drawInRect:(NSRect){NSZeroPoint, self.crop.size}];
+    });
+    return self.pixels != nil;
 }
 
 // Store brush paths and a small pixel grid, never a full undo bitmap.
@@ -69,29 +66,25 @@ static NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL
 }
 @end
 
-@interface TCEditor () <NSWindowDelegate, NSTextFieldDelegate>
+@interface TCEditor () <NSTextFieldDelegate, TCScreenshotToolsDelegate>
 @property NSRect area;
 @property NSPoint start;
-@property CGFloat scale, brush, grain, line, font;
-@property BOOL oval;
-@property TCTool tool;
 @property(strong) NSImage *image;
 @property(strong) NSArray<TCDisplay *> *displays;
-@property(strong) NSColor *color;
 @property(strong) NSMutableArray<TCMark *> *marks;
 @property(strong) TCMark *pending;
 @property(strong) TCMark *editedText, *hoveredText;
 @property(strong) NSTextField *field;
 @property(strong) NSButton *removeButton;
-@property(strong) TCBarPanel *bar, *options;
 @end
 
 enum { TCTextStill, TCMoveField, TCMoveMark };
 
 @implementation TCEditor {
-    int _above;
+    TCScreenshotTools *_tools;
     int _textDrag;
     NSPoint _grab, _textDragStart;
+    NSRect _textBox;
 }
 
 // Compose selected portions of every display at the highest participating scale.
@@ -99,15 +92,18 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
     if ((self = [super init])) {
         _displays = displays;
         _marks = [NSMutableArray array];
-        _color = NSColor.systemRedColor;
-        _brush = 26;
-        _grain = 9;
-        _line = 3;
-        _font = 22;
+        _tools = [TCScreenshotTools new];
+        _tools.delegate = self;
         [self resizeTo:area];
     }
     return self;
 }
+
+// Expose the active tool to the selector without duplicating the toolbar state.
+- (TCTool)tool { return _tools.tool; }
+
+// Create the floating panels only after the selected image is ready.
+- (void)showTools { [_tools showForArea:self.area]; }
 
 // Keep revisions at the original drawing position and omit deleted or actively edited text.
 - (TCMark *)visibleMark:(TCMark *)mark {
@@ -119,9 +115,12 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
 }
 
 // Redraw from the frozen displays so undo cannot affect the original capture.
-- (void)rebuild {
-    NSRect area = self.area;
-    self.image = TCBitmap(area.size, self.scale, ^{
+- (NSImage *)renderArea:(NSRect)area before:(TCMark *)stop {
+    CGFloat scale = 1;
+    for (TCDisplay *display in self.displays)
+        if (NSIntersectsRect(display.frame, area))
+            scale = MAX(scale, display.scale);
+    return TCBitmap(area.size, scale, ^{
         NSRect bounds = {NSZeroPoint, area.size};
         [NSColor.blackColor setFill];
         NSRectFill(bounds);
@@ -129,16 +128,50 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
             if (NSIntersectsRect(display.frame, area))
                 [display.image drawInRect:NSOffsetRect(display.frame, -area.origin.x, -area.origin.y)];
         }
-        for (TCMark *mark in self.marks)
+        for (TCMark *mark in self.marks) {
+            if (mark == stop)
+                break;
             [[self visibleMark:mark] drawIn:area];
+        }
     });
 }
 
+// Replay later mosaics in order when an earlier text changes, even outside the current crop.
+- (void)rebuildAfterText:(TCMark *)text {
+    if (text) {
+        while (text.previousText)
+            text = text.previousText;
+        BOOL after = NO;
+        for (TCMark *mark in self.marks) {
+            if (mark == text)
+                after = YES;
+            if (!after || mark.kind != TCMosaic)
+                continue;
+            @autoreleasepool {
+                if (![mark sampleMosaic:[self renderArea:mark.crop before:mark]]) {
+                    self.image = nil;
+                    return;
+                }
+            }
+        }
+    }
+    self.image = [self renderArea:self.area before:nil];
+}
+
 // During a resize the canvas already shows the frozen desktop. Replay just the marks over it.
-- (void)drawInArea:(NSRect)area {
+- (void)drawInArea:(NSRect)area window:(NSWindow *)window {
     if (NSEqualRects(area, self.area)) {
         [self.image drawInRect:(NSRect){NSZeroPoint, area.size}];
         [self.pending drawIn:area];
+        // The native editor is clipped to one display. Mirror the rest on the adjacent canvases.
+        if (self.field && window != self.field.window && NSIntersectsRect(window.frame, _textBox)) {
+            NSRect rect = NSOffsetRect(_textBox, -area.origin.x, -area.origin.y);
+            NSString *text = self.field.currentEditor.string ?: self.field.stringValue;
+            [text drawInRect:NSInsetRect(rect, 3, 1) withAttributes:@{NSForegroundColorAttributeName:self.field.textColor,
+                NSFontAttributeName:self.field.font}];
+            [NSColor.lightGrayColor setStroke];
+            [NSBezierPath strokeRect:NSInsetRect(rect, 0.5, 0.5)];
+        }
         if (self.hoveredText) {
             NSRect rect = NSOffsetRect(self.hoveredText.textFrame, -area.origin.x, -area.origin.y);
             NSBezierPath *outline = [NSBezierPath bezierPathWithRect:NSInsetRect(rect, 0.5, 0.5)];
@@ -157,7 +190,8 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
 // Commit one gesture and refresh the visible selection.
 - (void)commit:(TCMark *)mark {
     [self.marks addObject:mark];
-    [self rebuild];
+    [_tools enableUndo:YES];
+    [self rebuildAfterText:nil];
     self.changed();
 }
 
@@ -177,8 +211,8 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
 - (BOOL)fieldBorderAt:(NSPoint)point {
     if (!self.field)
         return NO;
-    NSPoint p = [self.field.window convertPointFromScreen:point];
-    return NSPointInRect(p, self.field.frame) && !NSPointInRect(p, NSInsetRect(self.field.frame, 3, 3)) &&
+    NSPoint p = [self.removeButton.window convertPointFromScreen:point];
+    return NSPointInRect(point, _textBox) && !NSPointInRect(point, NSInsetRect(_textBox, 3, 3)) &&
            !NSPointInRect(p, self.removeButton.frame);
 }
 
@@ -198,9 +232,20 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
     }
 }
 
+// Refresh just the mirrored parts of a moved, edited or dismissed field.
+- (void)invalidateMirrors:(NSRect)rect {
+    for (NSWindow *window in self.overlays)
+        if (window != self.field.window && NSIntersectsRect(rect, window.frame))
+            [window.contentView setNeedsDisplayInRect:[window convertRectFromScreen:rect]];
+}
+
 // Remove both native controls without adding a history entry.
 - (void)removeField {
+    if (!self.field)
+        return;
     _textDrag = TCTextStill;
+    [self invalidateMirrors:_textBox];
+    _textBox = NSZeroRect;
     [self.field removeFromSuperview];
     [self.removeButton removeFromSuperview];
     self.field = nil;
@@ -210,15 +255,18 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
 
 // Undo a pending text field or the last committed gesture.
 - (void)undo {
+    if (self.pending || (!self.field && !self.marks.count))
+        return;
     self.hoveredText = nil;
+    TCMark *text = self.field ? self.editedText : self.marks.lastObject.previousText;
     if (self.field) {
         [self removeField];
     } else if (self.marks.count) {
         self.marks.lastObject.previousText.nextText = nil;
         [self.marks removeLastObject];
     }
-    [self rebuild];
-    self.pending = nil;
+    [_tools enableUndo:self.marks.count != 0];
+    [self rebuildAfterText:text];
     self.changed();
 }
 
@@ -228,8 +276,9 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
     if (!field)
         return NO;
     TCMark *previous = self.editedText;
+    TCMark *original = previous;
     NSString *text = field.currentEditor ? [field.currentEditor.string copy] : field.stringValue;
-    NSRect rect = [field.window convertRectToScreen:[field convertRect:field.bounds toView:nil]];
+    NSRect rect = _textBox;
     [self removeField];
     if (text.length && (![previous.text isEqualToString:text] || previous.size != field.font.pointSize ||
                         ![previous.color isEqual:field.textColor] || !NSEqualRects(previous.textFrame, rect))) {
@@ -252,8 +301,9 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
         previous.nextText = mark;
         [self.marks addObject:mark];
     }
+    [_tools enableUndo:self.marks.count != 0];
     if (previous) {
-        [self rebuild];
+        [self rebuildAfterText:original];
         self.changed();
     }
     return YES;
@@ -265,21 +315,69 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
 // Delete only the current text, leaving the selection and other marks intact.
 - (void)deleteText:(NSButton *)sender { [self finishTextDeleting:YES]; }
 
+// Host a control on the display containing the largest part of its global frame.
+- (NSWindow *)overlayForRect:(NSRect)rect {
+    NSWindow *host = self.field.window;
+    CGFloat best = 0;
+    for (NSWindow *window in self.overlays) {
+        NSRect part = NSIntersectionRect(rect, window.frame);
+        CGFloat size = NSWidth(part) * NSHeight(part);
+        if (size > best) {
+            best = size;
+            host = window;
+        }
+    }
+    return host;
+}
+
+// Keep one native text editor and preserve its selection when a field crosses displays.
+- (void)focusFieldIn:(NSWindow *)window click:(const NSPoint *)click {
+    NSTextField *field = self.field;
+    NSText *input = field.currentEditor;
+    NSRange selection = input.selectedRange;
+    if (field.window != window) {
+        NSString *text = [input.string copy] ?: field.stringValue;
+        [field.window makeFirstResponder:nil];
+        field.stringValue = text;
+        [window.contentView addSubview:field];
+        field.frame = [window convertRectFromScreen:_textBox];
+        self.changed();
+    }
+    [window makeKeyWindow];
+    [window makeFirstResponder:field];
+    NSTextView *editor = (NSTextView *)field.currentEditor;
+    editor.drawsBackground = NO;
+    if (click) {
+        NSPoint p = [editor convertPoint:[window convertPointFromScreen:*click] fromView:nil];
+        editor.selectedRange = NSMakeRange([editor characterIndexForInsertionAtPoint:p], 0);
+    } else if (input)
+        editor.selectedRange = selection;
+}
+
 // Keep the field's top edge fixed as it grows, and move the delete button with it.
 - (void)placeText:(NSSize)size {
     NSTextField *field = self.field;
-    NSRect room = NSIntersectionRect(self.area, field.window.frame);
+    NSRect room = self.area;
     CGFloat w = MIN(NSWidth(room), size.width), h = MIN(NSHeight(room), size.height);
     CGFloat x = MAX(NSMinX(room), MIN(self.start.x, NSMaxX(room) - w));
     CGFloat y = MAX(NSMinY(room), MIN(self.start.y, NSMaxY(room)) - h);
-    field.frame = [field.window convertRectFromScreen:NSMakeRect(x, y, w, h)];
+    NSRect previous = _textBox;
+    _textBox = NSMakeRect(x, y, w, h);
+    field.frame = [field.window convertRectFromScreen:_textBox];
+    [self invalidateMirrors:NSUnionRect(previous, _textBox)];
     CGFloat side = 18, left = x + w + 1, top = y + h;
     if (left + side > NSMaxX(room)) {
         left = NSMaxX(room) - side;
         top = top + side <= NSMaxY(room) ? top + side : y;
     }
     NSRect button = NSMakeRect(left, MAX(NSMinY(room), top - side), side, side);
-    self.removeButton.frame = [field.window convertRectFromScreen:button];
+    NSWindow *host = [self overlayForRect:button];
+    NSRect visible = NSIntersectionRect(room, host.frame);
+    button.origin.x = MAX(NSMinX(visible), MIN(button.origin.x, NSMaxX(visible) - side));
+    button.origin.y = MAX(NSMinY(visible), MIN(button.origin.y, NSMaxY(visible) - side));
+    if (self.removeButton.window != host)
+        [host.contentView addSubview:self.removeButton];
+    self.removeButton.frame = [host convertRectFromScreen:button];
 }
 
 // Measure wrapped lines, including an empty last line after Return.
@@ -288,8 +386,7 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
     NSString *text = field.currentEditor ? field.currentEditor.string : field.stringValue;
     if (!text.length || [text hasSuffix:@"\n"])
         text = [text stringByAppendingString:@" "];
-    NSRect room = NSIntersectionRect(self.area, field.window.frame);
-    NSRect bounds = [text boundingRectWithSize:NSMakeSize(MAX(1, NSWidth(room) - 12), CGFLOAT_MAX)
+    NSRect bounds = [text boundingRectWithSize:NSMakeSize(MAX(1, NSWidth(self.area) - 12), CGFLOAT_MAX)
         options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
         attributes:@{NSFontAttributeName:field.font} context:nil];
     CGFloat font = field.font.pointSize;
@@ -299,9 +396,8 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
 
 // Preserve the cursor offset from the top-left corner throughout the drag.
 - (void)beginTextDrag:(NSPoint)point mode:(int)mode {
-    NSRect rect = [self.field.window convertRectToScreen:self.field.frame];
     _textDragStart = self.start;
-    _grab = NSMakePoint(point.x - NSMinX(rect), point.y - NSMaxY(rect));
+    _grab = NSMakePoint(point.x - NSMinX(_textBox), point.y - NSMaxY(_textBox));
     _textDrag = mode;
     [NSCursor.closedHandCursor set];
 }
@@ -316,29 +412,32 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
         [self beginTextDrag:point mode:TCMoveField];
         return;
     }
+    if (self.field && NSPointInRect(point, _textBox) && self.field.window != view.window) {
+        [self focusFieldIn:view.window click:&point];
+        return;
+    }
     [self finishText];
-    if (!NSPointInRect(point, self.area) || !self.tool)
+    if (!self.image || !NSPointInRect(point, self.area) || !self.tool)
         return;
     if (self.tool == TCText) {
         TCMark *mark = [self textAt:point];
         if (mark) {
             self.editedText = mark;
-            self.color = mark.color;
-            self.font = mark.size;
-            if (self.bar)
-                [self showOptions];
-            [self rebuild];
+            [_tools setTextColor:mark.color size:mark.size];
+            [self rebuildAfterText:mark];
             self.changed();
+            if (!self.image)
+                return;
         }
-        NSRect room = NSIntersectionRect(self.area, view.window.frame);
-        CGFloat font = MIN(self.font, MAX(1, floor((room.size.height - 6) * 0.7)));
+        NSRect room = self.area;
+        CGFloat font = MIN(_tools.font, MAX(1, floor((room.size.height - 6) * 0.7)));
         CGFloat h = MIN(room.size.height, ceil(font * 1.45) + 6);
         self.start = mark ? NSMakePoint(NSMinX(mark.textFrame), NSMaxY(mark.textFrame)) :
             NSMakePoint(point.x, point.y + h / 2);
         self.field = [[NSTextField alloc] initWithFrame:NSZeroRect];
         self.field.delegate = self;
         self.field.font = [NSFont systemFontOfSize:font];
-        self.field.textColor = self.color;
+        self.field.textColor = _tools.color;
         self.field.stringValue = mark.text ?: @"";
         self.field.bezeled = NO;
         self.field.bordered = YES;
@@ -352,36 +451,35 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
         self.removeButton.bordered = NO;
         self.removeButton.contentTintColor = NSColor.systemRedColor;
         [view addSubview:self.field];
-        [view addSubview:self.removeButton];
+        [_tools enableUndo:YES];
         [self fitText];
-        [view.window makeFirstResponder:self.field];
-        NSTextView *editor = (NSTextView *)self.field.currentEditor;
-        editor.drawsBackground = NO;
-        if (mark && !NSPointInRect(point, NSInsetRect(mark.textFrame, 3, 3)))
+        BOOL moving = mark && !NSPointInRect(point, NSInsetRect(mark.textFrame, 3, 3));
+        [self focusFieldIn:view.window click:mark && !moving ? &point : NULL];
+        if (moving)
             [self beginTextDrag:point mode:TCMoveMark];
-        else if (mark) {
-            NSPoint click = [editor convertPoint:[view.window convertPointFromScreen:point] fromView:nil];
-            editor.selectedRange = NSMakeRange([editor characterIndexForInsertionAtPoint:click], 0);
-        }
         return;
     }
     self.start = NSMakePoint(point.x - self.area.origin.x, point.y - self.area.origin.y);
     TCMark *mark = [TCMark new];
     mark.kind = self.tool;
     mark.crop = self.area;
-    mark.size = self.tool == TCMosaic ? self.brush : self.line;
-    mark.color = self.color;
-    mark.oval = self.oval;
+    mark.size = self.tool == TCMosaic ? _tools.brush : _tools.line;
+    mark.color = _tools.color;
+    mark.oval = _tools.oval;
     if (self.tool == TCMosaic) {
         mark.path = [NSBezierPath bezierPath];
         [mark.path moveToPoint:self.start];
         [mark.path relativeLineToPoint:NSMakePoint(0.01, 0)];
-        mark.pixels = TCBitmap(self.area.size, 1 / self.grain, ^{
-            NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationHigh;
-            [self.image drawInRect:(NSRect){NSZeroPoint, self.area.size}];
-        });
+        mark.grain = _tools.grain;
+        if (![mark sampleMosaic:self.image]) {
+            self.image = nil;
+            self.changed();
+            return;
+        }
     }
     self.pending = mark;
+    if (mark.kind == TCMosaic)
+        self.changed();
 }
 
 // Clip drags at the selection boundary and ignore empty outlines.
@@ -390,10 +488,14 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
         self.start = NSMakePoint(point.x - _grab.x, point.y - _grab.y);
         [self placeText:self.field.frame.size];
         if (finished) {
-            NSRect rect = [self.field.window convertRectToScreen:self.field.frame];
-            self.start = NSMakePoint(NSMinX(rect), NSMaxY(rect));
+            self.start = NSMakePoint(NSMinX(_textBox), NSMaxY(_textBox));
             if (_textDrag == TCMoveMark)
                 [self finishText];
+            else {
+                NSWindow *host = [self overlayForRect:_textBox];
+                if (host != self.field.window)
+                    [self focusFieldIn:host click:NULL];
+            }
             _textDrag = TCTextStill;
             [NSCursor.openHandCursor set];
         }
@@ -411,124 +513,44 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
     else
         mark.rect = NSMakeRect(MIN(end.x, self.start.x), MIN(end.y, self.start.y),
                                fabs(end.x - self.start.x), fabs(end.y - self.start.y));
-    if (finished) {
-        self.pending = nil;
-        if (mark.path || !NSIsEmptyRect(mark.rect)) {
-            [self commit:mark];
-            return;
-        }
-    }
-    self.changed();
-}
-
-// Follow the main toolbar while its handle is dragged.
-- (void)windowDidMove:(NSNotification *)notification { [self positionOptions]; }
-
-// Keep the second row on the same display when the grip moves across screens.
-- (void)positionOptions {
-    if (!self.options)
-        return;
-    NSSize size = self.options.frame.size;
-    ToolbarPoint p = toolbarOptionsOrigin(TCToolbarRect(self.bar.screen.visibleFrame), TCToolbarRect(self.bar.frame),
-                                          size.width, size.height, TOOLBAR_GAP, &_above);
-    [self.options setFrameOrigin:NSMakePoint(p.x, -p.y - size.height)];
-}
-
-// Update the active group and preserve the selected color across shape and text tools.
-- (void)option:(NSButton *)button {
-    NSInteger tag = button.tag, index = tag % 10;
-    if (tag < 10)
-        self.oval = index == 1;
-    else if (tag < 20) {
-        if (self.tool == TCMosaic)
-            self.brush = (CGFloat[]){14, 26, 46}[index];
-        else if (self.tool == TCShape || self.tool == TCArrow)
-            self.line = (CGFloat[]){1, 3, 6}[index];
-        else
-            self.font = (CGFloat[]){15, 22, 32}[index];
-    } else if (tag < 30)
-        self.grain = (CGFloat[]){5, 9, 16}[index];
+    if (finished)
+        [self finishStroke];
     else
-        self.color = button.contentTintColor;
+        self.changed();
+}
+
+// Commit the preview on mouse-up or when Return confirms a stroke mid-drag.
+- (void)finishStroke {
+    TCMark *mark = self.pending;
+    if (!mark)
+        return;
+    self.pending = nil;
+    if (mark.path || !NSIsEmptyRect(mark.rect))
+        [self commit:mark];
+    else
+        self.changed();
+}
+
+// Apply the selected style to the live field and the mosaic cursor.
+- (void)toolOptionsChanged {
     if (self.field) {
-        self.field.textColor = self.color;
-        NSRect room = NSIntersectionRect(self.area, self.field.window.frame);
-        CGFloat font = MIN(self.font, MAX(1, floor((room.size.height - 6) * 0.7)));
+        self.field.textColor = _tools.color;
+        CGFloat font = MIN(_tools.font, MAX(1, floor((self.area.size.height - 6) * 0.7)));
         self.field.font = [NSFont systemFontOfSize:font];
         [self fitText];
     }
-    [self showOptions];
+    self.brushChanged(self.tool == TCMosaic ? _tools.brush : 0);
 }
 
-// Build only the controls relevant to the selected tool.
-- (void)showOptions {
-    self.brushChanged(self.tool == TCMosaic ? self.brush : 0);
-    [self.options orderOut:nil];
-    self.options = nil;
-    if (!self.tool)
-        return;
-    NSArray *colors = @[NSColor.systemRedColor, NSColor.systemYellowColor, NSColor.systemBlueColor,
-                        NSColor.whiteColor, NSColor.blackColor];
-    NSInteger count = self.tool == TCShape ? 10 : self.tool == TCMosaic ? 6 : 8;
-    self.options = TCBar(NSMakeSize(10 + 32 * count, TOOLBAR_HEIGHT));
-    self.options.level = self.bar.level;
-    self.bar.otherRow = self.options;
-    self.options.otherRow = self.bar;
-    NSStackView *row = (NSStackView *)self.options.contentView;
-    if (self.tool == TCShape) {
-        for (NSInteger i = 0; i < 2; ++i) {
-            NSButton *b = TCButton(i ? @"circle" : @"rectangle",
-                i ? TCLabel(@"椭圆", @"Ellipse") : TCLabel(@"矩形", @"Rectangle"), self, @selector(option:), i);
-            b.contentTintColor = i == self.oval ? NSColor.systemMintColor : NSColor.whiteColor;
-            [row addArrangedSubview:b];
-        }
-    }
-    BOOL stroke = self.tool == TCShape || self.tool == TCArrow;
-    CGFloat value = self.tool == TCMosaic ? self.brush : stroke ? self.line : self.font;
-    for (NSInteger i = 0; i < 3; ++i) {
-        CGFloat size = self.tool == TCMosaic ? (CGFloat[]){14, 26, 46}[i] :
-            stroke ? (CGFloat[]){1, 3, 6}[i] : (CGFloat[]){15, 22, 32}[i];
-        NSString *hint = self.tool == TCText ? TCLabel(@"字号", @"Text size") :
-            stroke ? TCLabel(@"线宽", @"Line width") : TCLabel(@"笔刷", @"Brush");
-        NSButton *b = TCButton(self.tool == TCText ? @"textformat" : @"circle.fill",
-            [NSString stringWithFormat:@"%@ %.0f", hint, size], self, @selector(option:), 10 + i);
-        b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:7 + 4 * i weight:NSFontWeightMedium];
-        b.contentTintColor = size == value ? NSColor.systemMintColor : NSColor.whiteColor;
-        [row addArrangedSubview:b];
-    }
-    if (self.tool == TCMosaic) {
-        for (NSInteger i = 0; i < 3; ++i) {
-            CGFloat grain = (CGFloat[]){5, 9, 16}[i];
-            NSButton *b = TCButton(@[@"square.grid.3x3.fill", @"square.grid.2x2.fill", @"square.fill"][i],
-                [NSString stringWithFormat:@"%@ %.0f", TCLabel(@"颗粒", @"Pixel size"), grain], self, @selector(option:), 20 + i);
-            b.contentTintColor = grain == self.grain ? NSColor.systemMintColor : NSColor.whiteColor;
-            [row addArrangedSubview:b];
-        }
-    } else {
-        for (NSInteger i = 0; i < (NSInteger)colors.count; ++i) {
-            NSButton *b = TCButton([self.color isEqual:colors[i]] ? @"checkmark.circle.fill" : @"circle.fill",
-                TCLabel(@"颜色", @"Color"), self, @selector(option:), 30 + i);
-            b.contentTintColor = colors[i];
-            [row addArrangedSubview:b];
-        }
-    }
-    [self positionOptions];
-    [self.options orderFrontRegardless];
-}
-
-// Keep the button highlight, options and cursor in sync for both clicks and Escape.
+// Commit any active text before changing tools or clearing the selection with Escape.
 - (void)selectTool:(TCTool)tool {
     if (self.hoveredText) {
         self.hoveredText = nil;
         self.changed();
     }
     [self finishText];
-    self.tool = tool;
-    NSStackView *row = (NSStackView *)self.bar.contentView;
-    for (NSButton *b in row.arrangedSubviews)
-        if ([b isKindOfClass:NSButton.class] && b.tag < TCUndo)
-            b.contentTintColor = b.tag == self.tool ? NSColor.systemMintColor : NSColor.whiteColor;
-    [self showOptions];
+    if (self.image)
+        [_tools selectTool:tool];
 }
 
 // Consume one editing layer before the selector can discard the crop.
@@ -551,88 +573,37 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
 }
 
 // Forward completion to the selector and keep tool changes inside this editing session.
-- (void)press:(NSButton *)button {
-    if (button.tag == TCUndo) {
+- (void)pressTool:(TCTool)tool {
+    if (tool == TCUndo) {
         [self undo];
-    } else if (button.tag >= TCCancel) {
-        self.action(button.tag);
+    } else if (tool >= TCCancel) {
+        self.action(tool);
     } else {
-        [self selectTool:self.tool == button.tag ? TCNone : button.tag];
+        [self selectTool:self.tool == tool ? TCNone : tool];
     }
-}
-
-// Reserve both rows below the selection, then try above it or inside the work area.
-- (void)showToolsOn:(NSScreen *)screen {
-    NSArray *symbols = @[@"square.grid.3x3.fill", @"square.on.circle", @"arrow.up.right", @"textformat",
-                         @"arrow.uturn.backward", @"xmark", @"checkmark"];
-    CGFloat width = 30 + 32 * symbols.count;
-    self.bar = TCBar(NSMakeSize(width, TOOLBAR_HEIGHT));
-    self.bar.level = NSScreenSaverWindowLevel + 1;
-    self.bar.delegate = self;
-    NSStackView *row = (NSStackView *)self.bar.contentView;
-    [row addArrangedSubview:TCGrip()];
-    NSArray *hints = @[TCLabel(@"马赛克", @"Mosaic"), TCLabel(@"圈出重点", @"Highlight Area"),
-        TCLabel(@"箭头", @"Arrow"), TCLabel(@"文字", @"Text"), TCLabel(@"撤销 (⌘Z)", @"Undo (⌘Z)"),
-        TCLabel(@"取消截图", @"Cancel screenshot"), TCLabel(@"复制 (Return)", @"Copy (Return)")];
-    for (NSInteger i = 0; i < (NSInteger)symbols.count; ++i) {
-        NSButton *b = TCButton(symbols[i], hints[i], self, @selector(press:), i + 1);
-        if (b.tag == TCArrow) {
-            NSImage *icon = [NSImage imageWithSize:NSMakeSize(20, 20) flipped:NO drawingHandler:^BOOL(NSRect rect) {
-                [NSColor.blackColor setFill];
-                [TCArrowPath(NSMakePoint(1, 1), NSMakePoint(19, 19), 3, NO, rect.size) fill];
-                return YES;
-            }];
-            icon.template = YES;
-            b.image = icon;
-        } else if (b.tag == TCCancel)
-            b.contentTintColor = NSColor.systemRedColor;
-        if (b.tag == TCCopy)
-            b.contentTintColor = NSColor.systemMintColor;
-        [row addArrangedSubview:b];
-    }
-    [self positionToolsOn:screen];
-}
-
-// Reuse the current toolbar rows and their selected tools after a resize.
-- (void)positionToolsOn:(NSScreen *)screen {
-    CGFloat width = NSWidth(self.bar.frame);
-    ToolbarPoint p = toolbarOrigin(TCToolbarRect(screen.visibleFrame), TCToolbarRect(self.area),
-                                   width, TOOLBAR_HEIGHT, TOOLBAR_GAP, TOOLBAR_INSET, &_above);
-    [self.bar setFrameOrigin:NSMakePoint(p.x, -p.y - TOOLBAR_HEIGHT)];
-    [self.bar orderFrontRegardless];
-    [self positionOptions];
-    [self.options orderFrontRegardless];
 }
 
 // Finish live text in its original coordinates before the crop starts changing.
 - (void)beginResize {
     self.hoveredText = nil;
     [self finishText];
-    [self.bar orderOut:nil];
-    [self.options orderOut:nil];
+    [_tools hide];
 }
 
 // Render at the highest scale of the displays included in the new crop.
 - (void)resizeTo:(NSRect)area {
     if (!NSEqualRects(self.area, area)) {
         self.area = area;
-        self.scale = 1;
-        for (TCDisplay *display in self.displays)
-            if (NSIntersectsRect(display.frame, area))
-                self.scale = MAX(self.scale, display.scale);
-        [self rebuild];
+        [self rebuildAfterText:nil];
     }
-    if (self.bar)
-        [self positionToolsOn:TCScreenAt(NSEvent.mouseLocation)];
+    [_tools positionForArea:area];
 }
 
 // Remove editor-only controls before returning to selection or copying the image.
 - (void)close {
     if (self.tool == TCMosaic && self.brushChanged)
         self.brushChanged(0);
-    self.bar.delegate = nil;
     [self removeField];
-    [self.bar orderOut:nil];
-    [self.options orderOut:nil];
+    [_tools hide];
 }
 @end

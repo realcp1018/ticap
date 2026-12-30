@@ -1,64 +1,88 @@
 #import "TiCap.h"
+#import "capture/Desktop.h"
+#import "capture/Recorder.h"
+#import "capture/RecordingFiles.h"
+#import "capture/Selector.h"
+#import "settings/Hotkeys.h"
+#import "settings/Preferences.h"
+#import "ui/Controls.h"
+#import "ui/StatusMenu.h"
 
-@interface TCApp : NSObject <NSApplicationDelegate, NSMenuDelegate>
+@interface TCApp : NSObject <NSApplicationDelegate, TCStatusMenuTarget>
 @property(strong) NSStatusItem *item;
 @property(strong) TCControls *controls;
+@property(strong) TCHotkeys *hotkeys;
 @property(strong) TCPreferences *preferences;
 @property(strong) TCSelector *selector;
 @property(strong) TCRecorder *recorder;
 @property(strong) NSRunningApplication *previousApp;
-@property BOOL toolbarVisible, stopping, quitting;
+@property BOOL toolbarVisible, quitting;
 @end
 
 @implementation TCApp
 
-// Switch the menu bar icon while a recording is starting or running.
-- (void)updateIcon {
-    NSImage *icon = [NSImage imageWithSystemSymbolName:self.recorder ? @"stop.circle.fill" : @"camera.viewfinder"
-        accessibilityDescription:@"TiCap"];
-    icon.template = YES;
-    self.item.button.image = icon;
-    self.item.button.toolTip = self.recorder ? TCLabel(@"TiCap 正在录屏", @"TiCap is recording") : TCAppTip;
-}
-
 // Set up a menu bar app without a Dock icon or a background polling loop.
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     self.controls = [TCControls new];
-    self.preferences = [TCPreferences new];
+    self.hotkeys = [TCHotkeys new];
+    self.preferences = [[TCPreferences alloc] initWithHotkeys:self.hotkeys];
     __weak TCApp *weakSelf = self;
-    self.controls.action = self.preferences.action = ^(TCAction action) { [weakSelf perform:action]; };
-    [self.preferences registerShortcuts];
+    self.controls.action = ^(TCAction action) { [weakSelf perform:action]; };
+    self.hotkeys.action = ^(TCAction action) {
+        if (!weakSelf.preferences.active)
+            [weakSelf perform:action];
+    };
     self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-    self.item.menu = [[NSMenu alloc] initWithTitle:@"TiCap"];
-    self.item.menu.autoenablesItems = NO;
-    self.item.menu.delegate = self;
-    [self updateIcon];
+    self.item.button.target = self;
+    self.item.button.action = @selector(statusClick:);
+    [self.item.button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+    TCUpdateStatusIcon(self.item.button, NO);
     self.toolbarVisible = ![NSUserDefaults.standardUserDefaults boolForKey:@"HideToolbar"];
     [self.controls showToolbar:self.toolbarVisible];
-    [self menuNeedsUpdate:self.item.menu];
+    NSInteger days = TCCleanupDays();
+    if (days)
+        TCCleanRecordings(TCMovieFolder(), days);
+    [self.hotkeys registerShortcuts];
 }
 
-// Build labels at menu-open time so shortcut edits and recording state are current.
-- (void)menuNeedsUpdate:(NSMenu *)menu {
-    [menu removeAllItems];
-    NSMenuItem *version = [menu addItemWithTitle:[@"TiCap " stringByAppendingString:TCVersion()] action:nil keyEquivalent:@""];
-    version.enabled = NO;
-    [menu addItem:NSMenuItem.separatorItem];
-    NSArray *labels = @[TCLabel(@"截图", @"Screenshot"),
-        self.recorder ? TCLabel(@"停止并保存", @"Stop and save") : TCLabel(@"录屏", @"Record"),
-        self.toolbarVisible ? TCLabel(@"隐藏浮窗", @"Hide toolbar") : TCLabel(@"显示浮窗", @"Show toolbar"),
-        TCLabel(@"设置…", @"Settings…"), TCLabel(@"退出 TiCap", @"Quit TiCap")];
-    for (NSInteger i = TCShot; i <= TCQuit; ++i) {
-        if (i == TCSettings || i == TCQuit)
-            [menu addItem:NSMenuItem.separatorItem];
-        NSString *title = labels[i - 1];
-        if (i <= TCToggle)
-            title = [NSString stringWithFormat:@"%@    %@", title, [self.preferences shortcut:i]];
-        NSMenuItem *item = [menu addItemWithTitle:title action:@selector(menuAction:) keyEquivalent:@""];
-        item.tag = i;
-        item.target = self;
-        item.enabled = i == TCQuit || (!self.selector && !self.stopping && (!self.recorder || i == TCRecord));
+// Reveal the active controls without toggling an already visible toolbar off.
+- (void)revealControls {
+    if (self.recorder)
+        [self.controls revealRecording];
+    else if (!self.selector && !self.toolbarVisible)
+        [self perform:TCToggle];
+    else if (!self.selector)
+        [self.controls showToolbar:YES];
+}
+
+// A second launch should bring back a hidden toolbar.
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)visible {
+    [self revealControls];
+    return NO;
+}
+
+// Apply the app-specific language immediately, including already created controls.
+- (void)changeLanguage:(NSMenuItem *)item {
+    if (item.state == NSControlStateValueOn)
+        return;
+    [NSUserDefaults.standardUserDefaults setObject:item.representedObject forKey:@"Language"];
+    [self.controls refreshLanguage];
+    [self.preferences refreshLanguage];
+    TCUpdateStatusIcon(self.item.button, self.recorder != nil);
+}
+
+// Reveal hidden controls on a normal click or open the menu for the current state.
+- (void)statusClick:(NSStatusBarButton *)button {
+    NSEvent *event = NSApp.currentEvent;
+    if (event.type == NSEventTypeLeftMouseUp && !(event.modifierFlags & NSEventModifierFlagControl) &&
+        (self.recorder || !self.toolbarVisible)) {
+        [self revealControls];
+        return;
     }
+    NSMenu *menu = TCStatusMenu(self, self.hotkeys, self.toolbarVisible, self.recorder != nil,
+                                self.selector || self.recorder.stopping);
+    NSPoint origin = NSMakePoint(0, button.isFlipped ? NSMaxY(button.bounds) : NSMinY(button.bounds));
+    [menu popUpMenuPositioningItem:nil atLocation:origin inView:button];
 }
 
 // Let the menu leave the screen before requesting the frozen desktop.
@@ -83,13 +107,6 @@
     return NO;
 }
 
-// Publish images or file URLs directly to the general pasteboard.
-- (BOOL)copyObject:(id<NSPasteboardWriting>)object {
-    NSPasteboard *board = NSPasteboard.generalPasteboard;
-    [board clearContents];
-    return [board writeObjects:@[object]];
-}
-
 // Return keyboard focus to the app where the user started capturing.
 - (void)endSelection {
     self.selector = nil;
@@ -103,22 +120,19 @@
 
 // Restore the user's toolbar preference only after all capture windows have gone.
 - (void)restore {
-    [self updateIcon];
+    TCUpdateStatusIcon(self.item.button, self.recorder != nil);
     if (!self.quitting)
         [self.controls showToolbar:self.toolbarVisible];
 }
 
 // Deliver the completed movie even if a display was disconnected mid-recording.
-- (void)movieReady:(NSURL *)file error:(NSError *)error {
+- (void)movieReady:(NSURL *)file area:(NSRect)area error:(NSError *)error {
+    BOOL displayChanged = self.recorder.displayChanged;
     [self.controls hideRecording];
     self.recorder = nil;
-    self.stopping = NO;
     [self restore];
-    if (file) {
-        BOOL copied = TCCopyMovies() && [self copyObject:file];
-        [self.controls notice:copied ? TCLabel(@"录屏已复制到剪贴板", @"Recording copied to clipboard")
-                                     : TCLabel(@"录屏已保存", @"Recording saved")];
-    }
+    if (file || (displayChanged && !error))
+        [self.controls publishMovie:file area:area copy:file && TCCopyMovies() displayChanged:displayChanged];
     if (self.quitting)
         [NSApp replyToApplicationShouldTerminate:YES];
     else if (error)
@@ -131,13 +145,13 @@
     for (TCDisplay *display in displays)
         display.image = nil;
     self.recorder = [TCRecorder new];
-    [self updateIcon];
+    TCUpdateStatusIcon(self.item.button, YES);
     __weak TCApp *weakSelf = self;
     self.recorder.started = ^{
-        if (!weakSelf.stopping)
+        if (!weakSelf.recorder.stopping)
             [weakSelf.controls showRecording:area border:region];
     };
-    self.recorder.finished = ^(NSURL *file, NSError *error) { [weakSelf movieReady:file error:error]; };
+    self.recorder.finished = ^(NSURL *file, NSError *error) { [weakSelf movieReady:file area:area error:error]; };
     [self.recorder start:displays area:area folder:TCMovieFolder()];
 }
 
@@ -151,14 +165,13 @@
     self.selector = [TCSelector new];
     __weak TCApp *weakSelf = self;
     __weak TCSelector *session = self.selector;
-    self.selector.completed = ^(NSImage *image) {
+    self.selector.completed = ^(NSImage *image, NSRect area, NSError *error) {
         [weakSelf endSelection];
         [weakSelf restore];
-        if (image) {
-            BOOL copied = [weakSelf copyObject:image];
-            [weakSelf.controls notice:copied ? TCLabel(@"截图已复制到剪贴板", @"Screenshot copied to clipboard")
-                                            : TCLabel(@"无法复制截图", @"Could not copy screenshot")];
-        }
+        if (image)
+            [weakSelf.controls publishScreenshot:image area:area];
+        else if (error)
+            [NSApp presentError:error];
     };
     [TCDisplay freeze:^(NSArray<TCDisplay *> *displays, NSError *error) {
         TCSelector *selector = session;
@@ -176,8 +189,7 @@
 
 // Coalesce repeated stop requests until the writer has finished.
 - (void)stopRecording {
-    if (self.recorder && !self.stopping) {
-        self.stopping = YES;
+    if (self.recorder && !self.recorder.stopping) {
         [self.controls hideRecording];
         [self.recorder stop];
     }
@@ -206,9 +218,11 @@
 // Invalidate the old screen geometry and finalize any recording safely.
 - (void)applicationDidChangeScreenParameters:(NSNotification *)notification {
     [self.selector cancel];
-    [self stopRecording];
-    if (!self.recorder)
+    if (!self.recorder) {
         [self restore];
+    } else if ([self.recorder checkDisplays]) {
+        [self stopRecording];
+    }
 }
 
 // Never leave an inactive fullscreen overlay blocking the desktop.

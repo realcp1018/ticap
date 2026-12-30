@@ -1,4 +1,9 @@
+#import "Selector.h"
+#import "Desktop.h"
+#import "Editor.h"
+#import "Recorder.h"
 #import "TiCap.h"
+#import "ui/Toolbar.h"
 #include "../../common/selection.h"
 
 // Keep the drag in global screen coordinates and clip it to the virtual desktop.
@@ -51,7 +56,7 @@ static NSCursor *TCResizeCursor(int edge) {
 @property NSPoint start;
 @property NSRect area;
 @property int resizeEdge;
-@property BOOL recording, dragging;
+@property BOOL recording, dragging, tooSmall;
 - (void)redraw;
 - (void)selectArea:(NSRect)area region:(BOOL)region;
 @end
@@ -156,7 +161,7 @@ static NSCursor *TCResizeCursor(int edge) {
             [NSGraphicsContext saveGraphicsState];
             NSRectClip(cut);
             CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext, local.origin.x, local.origin.y);
-            [selector.editor drawInArea:area];
+            [selector.editor drawInArea:area window:self.window];
             [NSGraphicsContext restoreGraphicsState];
         }
         [NSColor.systemMintColor setStroke];
@@ -167,7 +172,12 @@ static NSCursor *TCResizeCursor(int edge) {
         [[NSBezierPath bezierPathWithRoundedRect:box xRadius:12 yRadius:12] fill];
         [[NSColor colorWithWhite:1 alpha:0.24] setFill];
         NSRectFill(NSMakeRect(NSMinX(self.closeButton.frame), NSMinY(box) + 10, 1, 18));
-        [self.hint drawAtPoint:NSMakePoint(NSMinX(box) + HINT_PADDING, round(NSMidY(box) - self.hint.size.height / 2))];
+        NSAttributedString *hint = self.hint;
+        if (selector.tooSmall)
+            hint = [[NSAttributedString alloc] initWithString:TCLabel(@"录屏区域过小，请重新框选", @"Region too small. Drag again.")
+                attributes:[hint attributesAtIndex:0 effectiveRange:NULL]];
+        [hint drawAtPoint:NSMakePoint(round(NSMidX(box) - (HINT_CLOSE_WIDTH + hint.size.width) / 2),
+                                      round(NSMidY(box) - hint.size.height / 2))];
     }
     if (selector.editor && !selector.resizeEdge) {
         for (int i = 0; i < SELECTION_EDGE_COUNT; ++i) {
@@ -205,6 +215,10 @@ static NSCursor *TCResizeCursor(int edge) {
 - (void)mouseDown:(NSEvent *)event {
     TCSelector *selector = self.selector;
     NSPoint point = [self.window convertPointToScreen:event.locationInWindow];
+    if (selector.tooSmall) {
+        selector.tooSmall = NO;
+        [selector redraw];
+    }
     selector.start = point;
     selector.dragging = YES;
     if (selector.editor) {
@@ -236,7 +250,6 @@ static NSCursor *TCResizeCursor(int edge) {
             [selector.editor resizeTo:selector.area];
             if (!selector.editor.image) {
                 [selector cancel];
-                NSBeep();
                 return;
             }
         } else {
@@ -295,6 +308,10 @@ static NSCursor *TCResizeCursor(int edge) {
 
 // Refresh all intersecting views in one AppKit drawing cycle.
 - (void)redraw {
+    if (self.editor && !self.editor.image) {
+        [self cancel];
+        return;
+    }
     for (NSWindow *window in self.windows) {
         window.contentView.needsDisplay = YES;
         if (!self.recording && !self.dragging)
@@ -317,17 +334,26 @@ static NSCursor *TCResizeCursor(int edge) {
 
 // Exit without touching the clipboard.
 - (void)cancel {
+    NSError *error = self.editor && !self.editor.image ?
+        TCError(TCLabel(@"截图处理失败，未复制图片。请重试。", @"Could not render the screenshot. Nothing was copied. Try again.")) : nil;
     [self close];
-    self.completed(nil);
+    self.completed(nil, NSZeroRect, error);
 }
 
 // Commit any active text before publishing the screenshot.
 - (void)confirm:(BOOL)button {
     if ([self.editor finishText] && !button)
         return;
+    [self.editor finishStroke];
+    if (!self.editor)
+        return;
     NSImage *image = self.editor.image;
+    if (!image) {
+        [self cancel];
+        return;
+    }
     [self close];
-    self.completed(image);
+    self.completed(image, self.area, nil);
 }
 
 // Start video directly or attach the screenshot editor to a frozen region.
@@ -336,8 +362,8 @@ static NSCursor *TCResizeCursor(int edge) {
     if (self.recording) {
         if (TCRecordingSize(self.displays, area).width == 0) {
             self.area = NSZeroRect;
+            self.tooSmall = YES;
             [self redraw];
-            NSBeep();
             return;
         }
         [self close];
@@ -346,9 +372,9 @@ static NSCursor *TCResizeCursor(int edge) {
     }
     self.area = area;
     self.editor = [[TCEditor alloc] initWithArea:area displays:self.displays];
+    self.editor.overlays = self.windows;
     if (!self.editor.image) {
         [self cancel];
-        NSBeep();
         return;
     }
     __weak TCSelector *weakSelf = self;
@@ -360,7 +386,7 @@ static NSCursor *TCResizeCursor(int edge) {
         else if (tool == TCCancel)
             [weakSelf cancel];
     };
-    [self.editor showToolsOn:TCScreenAt(NSEvent.mouseLocation)];
+    [self.editor showTools];
     [self redraw];
 }
 

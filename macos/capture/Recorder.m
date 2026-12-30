@@ -1,8 +1,23 @@
+#import "Recorder.h"
+#import "Desktop.h"
+#import "RecordingFiles.h"
 #import "TiCap.h"
 #include "../../common/recording.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreImage/CoreImage.h>
 #import <QuartzCore/QuartzCore.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+
+// Only displays contributing pixels to the recording can invalidate its geometry.
+static NSDictionary *recordingDisplays(NSRect area) {
+    NSMutableDictionary *layout = [NSMutableDictionary dictionary];
+    for (NSScreen *screen in NSScreen.screens) {
+        if (NSIntersectsRect(area, screen.frame))
+            layout[screen.deviceDescription[@"NSScreenNumber"]] = @[[NSValue valueWithRect:screen.frame],
+                                                                   @(screen.backingScaleFactor)];
+    }
+    return layout;
+}
 
 // Fit the highest intersecting display scale into an even 1080p frame.
 CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
@@ -22,7 +37,12 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
 @implementation TCFeed
 @end
 
+@interface TCRecorder () <SCStreamDelegate, SCStreamOutput>
+@end
+
 @implementation TCRecorder {
+    NSRect _area;
+    NSDictionary *_layout;
     dispatch_queue_t _queue;
     dispatch_source_t _timer;
     NSMutableArray<TCFeed *> *_feeds;
@@ -32,13 +52,26 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
     CIContext *_context;
     CGSize _size;
     CFTimeInterval _startTime;
-    BOOL _closing, _hasFrames;
+    BOOL _closing, _hasFrames, _startedWriting;
+}
+
+// Keep the reason for stopping fixed once the app has requested a stop.
+- (BOOL)checkDisplays {
+    if (!_stopping)
+        _displayChanged = ![_layout isEqual:recordingDisplays(_area)];
+    return _displayChanged;
 }
 
 // Deliver closed files only. Never put an empty or still-open MP4 on the clipboard.
 - (void)deliver:(NSError *)error {
     NSURL *url = _writer.status == AVAssetWriterStatusCompleted ? _writer.outputURL : nil;
-    dispatch_async(dispatch_get_main_queue(), ^{ self.finished(url, error); });
+    if (!url && _startedWriting)
+        TCDiscardIncompleteRecording(_writer.outputURL, _writer.status == AVAssetWriterStatusCancelled && !error);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        // ScreenCaptureKit can report the disconnect before AppKit posts the layout change.
+        BOOL disconnected = [error.domain isEqualToString:SCStreamErrorDomain] && [self checkDisplays];
+        self.finished(url, disconnected ? nil : error);
+    });
 }
 
 // Serialize shutdown with frame submission, including a stop during startup.
@@ -140,19 +173,16 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
     dispatch_async(_queue, ^{ [self finish:error]; });
 }
 
-// Treat a stop from the macOS Control Center like a stop from the timer bar.
-- (void)userDidStopStream:(SCStream *)stream { [self stop]; }
+// Finalize a Control Center stop without changing the app's main-thread stop state.
+- (void)userDidStopStream:(SCStream *)stream {
+    dispatch_async(_queue, ^{ [self finish:nil]; });
+}
 
 // Set up a local H.264 writer with an even frame size and a reusable BGRA pool.
 - (BOOL)openFolder:(NSURL *)folder error:(NSError **)error {
-    if (![NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:error])
+    NSURL *url = TCRecordingURL(folder, NSDate.date, error);
+    if (!url)
         return NO;
-    NSDateFormatter *format = [NSDateFormatter new];
-    format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-    format.dateFormat = @"'TiCap-'yyyyMMdd-HHmmss-SSS'.mp4'";
-    NSURL *url = [folder URLByAppendingPathComponent:[format stringFromDate:NSDate.date]];
-    if ([NSFileManager.defaultManager fileExistsAtPath:url.path])
-        url = [folder URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mp4"]];
     _writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:error];
     if (!_writer)
         return NO;
@@ -172,7 +202,8 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
     _buffers = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:_input
         sourcePixelBufferAttributes:attributes];
     _context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
-    return [_writer startWriting];
+    _startedWriting = [_writer startWriting];
+    return _startedWriting;
 }
 
 // Convert bottom-left AppKit coordinates to top-left display points for ScreenCaptureKit.
@@ -209,6 +240,8 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
 
 // Compose all selected displays into one MP4, limited to 1080p like Windows.
 - (void)start:(NSArray<TCDisplay *> *)displays area:(NSRect)area folder:(NSURL *)folder {
+    _area = area;
+    _layout = recordingDisplays(area);
     _size = TCRecordingSize(displays, area);
     _queue = dispatch_queue_create("app.ticap.recording", DISPATCH_QUEUE_SERIAL);
     _feeds = [NSMutableArray array];
@@ -245,6 +278,7 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
 
 // Finalization runs on the same queue as the encoder.
 - (void)stop {
+    _stopping = YES;
     dispatch_async(_queue, ^{ [self finish:nil]; });
 }
 @end

@@ -1,16 +1,23 @@
 set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0")
 enable_language(OBJC)
 
-set(ticap_sources
+set(capture_sources
     capture/Desktop.m
     capture/Selector.m
     capture/Editor.m
+    capture/RecordingFiles.m
+    ui/Toolbar.m
+    ui/ScreenshotTools.m)
+add_executable(ticap MACOSX_BUNDLE main.m ${capture_sources}
     capture/Recorder.m
+    ui/StatusMenu.m
     ui/Controls.m
-    settings/Preferences.m)
-add_executable(ticap MACOSX_BUNDLE main.m ${ticap_sources} resources/TiCap.icns)
+    settings/Hotkeys.m
+    settings/Preferences.m
+    resources/TiCap.icns)
 if(BUILD_TESTING)
-    add_executable(ticap_tests ../tests/macos.m ${ticap_sources})
+    # The recording fixture includes Recorder.m to feed the encoder without capturing a screen.
+    add_executable(ticap_tests ../tests/macos.m ../tests/macos_leaks.m ${capture_sources})
     target_include_directories(ticap_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 set_source_files_properties(resources/TiCap.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)

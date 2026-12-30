@@ -1,12 +1,6 @@
+#import "Desktop.h"
 #import "TiCap.h"
-
-// Use AppKit screen points everywhere except the local ScreenCaptureKit source rectangle.
-NSScreen *TCScreenAt(NSPoint point) {
-    for (NSScreen *screen in NSScreen.screens)
-        if (NSPointInRect(point, screen.frame))
-            return screen;
-    return NSScreen.mainScreen;
-}
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 // Include negative origins and gaps in an all-display capture.
 NSRect TCDesktopBounds(void) {

@@ -20,6 +20,24 @@ static void testSelection(void) {
     POINT c = {319, -90};
     RECT horizontal = dragSelection(a, c, a, c), vertical = dragSelection(b, c, limit, c);
     CHECK(IsRectEmpty(&horizontal) && IsRectEmpty(&vertical));
+
+    ToolbarRect crop = {-80, -40, 120, 60}, screen = {-160, -90, 320, 180};
+    for (int i = 0; i < ARRAYSIZE(selectionEdges); ++i) {
+        int edge = selectionEdges[i];
+        ToolbarPoint p = selectionHandle(crop, edge);
+        CHECK(selectionEdgeAt(crop, p.x, p.y, EDGE_REACH) == edge);
+        ToolbarRect r = resizeSelection(crop, edge, p, (ToolbarPoint){p.x + 12, p.y - 7}, screen);
+        CHECK(r.left == (edge & EDGE_LEFT ? -68 : -80) && r.right == (edge & EDGE_RIGHT ? 132 : 120));
+        CHECK(r.top == (edge & EDGE_TOP ? -47 : -40) && r.bottom == (edge & EDGE_BOTTOM ? 53 : 60));
+    }
+    CHECK(selectionEdgeAt(crop, 81, -41, EDGE_REACH) == EDGE_TOP);
+    CHECK(!selectionEdgeAt(crop, 0, 0, EDGE_REACH));
+    ToolbarRect limitCrop = resizeSelection(crop, EDGE_LEFT | EDGE_BOTTOM, (ToolbarPoint){-83, 60},
+                                            (ToolbarPoint){-160, -90}, screen);
+    CHECK(limitCrop.left == screen.left && limitCrop.bottom == crop.top + 1);
+    limitCrop = resizeSelection(crop, EDGE_RIGHT | EDGE_BOTTOM, (ToolbarPoint){124, 62},
+                                (ToolbarPoint){319, 179}, screen);
+    CHECK(limitCrop.right == screen.right && limitCrop.bottom == screen.bottom);
 }
 
 // Cover both row orders, a negative monitor origin, scaled spacing and all fallbacks.
@@ -70,6 +88,9 @@ BOOL showScreenshotTools(HWND parent, RECT area) {
     return TRUE;
 }
 
+// The test toolbar has no windows to move during a resize.
+void positionScreenshotTools(const RECT *area) { (void)area; }
+
 // The test toolbar has no windows to release.
 void closeScreenshotTools(void) {}
 
@@ -107,6 +128,23 @@ void testEditor(int command) {
     drawScreenshotEdit(preview, area);
     CHECK(GetPixel(preview, 29, 32) == GetPixel(preview, 30, 32));
     CHECK(GetPixel(preview, 30, 12) == 0 && GetPixel(source, 29, 32) != GetPixel(source, 30, 32));
+    // Hide both marks, expand past their original crop, draw again and replay undo.
+    bounds = (RECT){0, 0, 64, 64};
+    selection = area;
+    COLORREF masked = GetPixel(preview, 30, 32);
+    CHECK(resizeMessage(window, WM_LBUTTONDOWN, 0, MAKELPARAM(4, 4)) == EDIT_HANDLED);
+    CHECK(resizeMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(40, 20)) == EDIT_HANDLED);
+    CHECK(selection.left == 40 && selection.top == 20 && selection.right == 60 && selection.bottom == 60);
+    CHECK(resizeMessage(window, WM_LBUTTONDOWN, 0, MAKELPARAM(40, 20)) == EDIT_HANDLED);
+    CHECK(resizeMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(0, 0)) == EDIT_HANDLED);
+    CHECK(selection.left == 0 && selection.top == 0);
+    CHECK(screenshotEditMessage(window, WM_LBUTTONDOWN, 0, MAKELPARAM(15, 16)) == EDIT_HANDLED);
+    CHECK(screenshotEditMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(28, 16)) == EDIT_HANDLED);
+    CHECK(screenshotEditMessage(window, WM_COMMAND, SHOT_UNDO, 0) == EDIT_HANDLED);
+    CHECK(PatBlt(preview, 0, 0, 64, 64, BLACKNESS));
+    drawScreenshotEdit(preview, selection);
+    CHECK(GetPixel(preview, 1, 1) == RGB(255, 255, 255) && GetPixel(preview, 8, 32) == RGB(255, 0, 0));
+    CHECK(GetPixel(preview, 30, 32) == masked && GetPixel(preview, 29, 32) == masked);
     CHECK(screenshotEditMessage(window, WM_COMMAND, SHOT_UNDO, 0) == EDIT_HANDLED);
     drawScreenshotEdit(preview, area);
     CHECK(canUndo && GetPixel(preview, 8, 32) == RGB(255, 0, 0));
@@ -130,9 +168,17 @@ void testEditor(int command) {
         CHECK(!endScreenshotEdit(TRUE));
     } else {
         BOOL copy = command == SHOT_COPY;
+        CHECK(resizeMessage(window, WM_LBUTTONDOWN, 0, MAKELPARAM(0, 0)) == EDIT_HANDLED);
+        CHECK(resizeMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(12, 10)) == EDIT_HANDLED);
         CHECK(screenshotEditMessage(window, WM_COMMAND, command, 0) == (copy ? EDIT_COPY : EDIT_CANCEL));
         HBITMAP result = endScreenshotEdit(copy);
-        CHECK(copy ? result && DeleteObject(result) : !result);
+        if (copy) {
+            BITMAP bitmap;
+            CHECK(GetObjectW(result, sizeof(bitmap), &bitmap) && bitmap.bmWidth == 48 && bitmap.bmHeight == 50);
+            CHECK(SelectObject(preview, result) && GetPixel(preview, 6, 25) == selected.color);
+            CHECK(SelectObject(preview, output) && DeleteObject(result));
+        } else
+            CHECK(!result);
     }
     DeleteDC(preview);
     DeleteDC(source);

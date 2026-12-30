@@ -4,7 +4,9 @@
 #include "app_messages.h"
 #include "language.h"
 #include "ui/capture_result.h"
+#include "ui/toolbar.h"
 #include "ui/toolbar_style.h"
+#include "../../common/selection.h"
 #include <dwmapi.h>
 #include <windowsx.h>
 
@@ -16,6 +18,8 @@ static HDC desktop;
 static HBITMAP frame;
 static RECT bounds, selection, hintBounds, closeBounds;
 static POINT start, startLimit;
+static RECT resizeStart;
+static int resizeEdge, gripDpi = 96;
 
 // Use the pointer's monitor for full-desktop captures spanning multiple displays.
 HMONITOR captureMonitor(RECT area) {
@@ -203,11 +207,26 @@ static void invalidateDrag(HWND hwnd, RECT previous) {
     }
 }
 
+// Paint only on the overlay so the grips never enter the clipboard bitmap.
+static void drawHandles(HDC dc) {
+    int radius = MulDiv(HANDLE_SIZE, gripDpi, 96) / 2;
+    for (int i = 0; i < ARRAYSIZE(selectionEdges); ++i) {
+        ToolbarPoint p = selectionHandle(toolbarRect(selection), selectionEdges[i]);
+        RECT grip = {(LONG)p.x - radius, (LONG)p.y - radius, (LONG)p.x + radius + 1, (LONG)p.y + radius + 1};
+        SetDCBrushColor(dc, toolbarFill);
+        FillRect(dc, &grip, GetStockObject(DC_BRUSH));
+        InflateRect(&grip, -1, -1);
+        SetDCBrushColor(dc, toolbarMint);
+        FillRect(dc, &grip, GetStockObject(DC_BRUSH));
+    }
+}
+
 // Dim only the preview, keeping the clipboard image free of UI decorations.
 static void drawPreview(HWND hwnd) {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(hwnd, &ps);
     BOOL selected = !IsRectEmpty(&selection);
+    int saved = editing && !resizeEdge ? SaveDC(dc) : 0;
     if (selected) {
         RECT inner = selection, copy;
         SetDCBrushColor(dc, RGB(101, 232, 196));
@@ -230,6 +249,10 @@ static void drawPreview(HWND hwnd) {
         PatBlt(dc, dirty.left, dirty.top, w, h, BLACKNESS);
         BLENDFUNCTION blend = {AC_SRC_OVER, 0, 127, 0};
         AlphaBlend(dc, dirty.left, dirty.top, w, h, desktop, dirty.left, dirty.top, w, h, blend);
+    }
+    if (saved) {
+        RestoreDC(dc, saved);
+        drawHandles(dc);
     }
     if (!selected) {
         int dpi = GetDeviceCaps(dc, LOGPIXELSY);
@@ -265,6 +288,7 @@ static HCURSOR selectionCursor(void) {
 static void closeSelection(HWND hwnd, int mode, BOOL failed) {
     HBITMAP edited = NULL;
     if (editing) {
+        resizeEdge = 0;
         editing = FALSE;
         edited = endScreenshotEdit(mode != CAPTURE_CANCEL);
     }
@@ -280,6 +304,7 @@ static void lockSelection(HWND hwnd, int mode) {
     }
     if (GetCapture() == hwnd)
         ReleaseCapture();
+    gripDpi = GetDeviceCaps(desktop, LOGPIXELSY);
     editing = beginScreenshotEdit(hwnd, desktop, selection);
     if (!editing)
         closeSelection(hwnd, CAPTURE_CANCEL, TRUE);
@@ -287,12 +312,70 @@ static void lockSelection(HWND hwnd, int mode) {
         InvalidateRect(hwnd, NULL, FALSE);
 }
 
+// Give the border priority only at the start of a gesture, never during an annotation.
+static int resizeMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+    if (!resizeEdge) {
+        if ((msg != WM_LBUTTONDOWN && msg != WM_SETCURSOR) || GetCapture() == hwnd)
+            return EDIT_PASS;
+        if (msg == WM_SETCURSOR) {
+            if ((HWND)wp != hwnd || LOWORD(lp) != HTCLIENT)
+                return EDIT_PASS;
+            GetCursorPos(&p);
+            ScreenToClient(hwnd, &p);
+        }
+        // Windows tags mouse events promoted from a pen or touchscreen.
+        BOOL touch = (GetMessageExtraInfo() & 0xffffff00) == 0xff515700;
+        int reach = MulDiv(touch ? 14 : EDGE_REACH, gripDpi, 96);
+        int edge = selectionEdgeAt(toolbarRect(selection), p.x, p.y, reach);
+        if (!edge)
+            return EDIT_PASS;
+        LPCWSTR cursor = edge == EDGE_LEFT || edge == EDGE_RIGHT ? IDC_SIZEWE :
+                         edge == EDGE_TOP || edge == EDGE_BOTTOM ? IDC_SIZENS :
+                         edge == (EDGE_TOP | EDGE_LEFT) || edge == (EDGE_BOTTOM | EDGE_RIGHT) ?
+                         IDC_SIZENWSE : IDC_SIZENESW;
+        SetCursor(LoadCursorW(NULL, cursor));
+        if (msg == WM_LBUTTONDOWN) {
+            if (!resizeScreenshotEdit(hwnd, NULL))
+                return EDIT_ERROR;
+            start = p;
+            resizeStart = selection;
+            resizeEdge = edge;
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return EDIT_HANDLED;
+    }
+    if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONUP) {
+        RECT previous = selection;
+        ToolbarRect r = resizeSelection(toolbarRect(resizeStart), resizeEdge, (ToolbarPoint){start.x, start.y},
+                                        (ToolbarPoint){p.x, p.y}, toolbarRect(bounds));
+        SetRect(&selection, (LONG)r.left, (LONG)r.top, (LONG)r.right, (LONG)r.bottom);
+        if (msg == WM_MOUSEMOVE) {
+            invalidateDrag(hwnd, previous);
+            return EDIT_HANDLED;
+        }
+    } else if (msg == WM_CAPTURECHANGED || (msg == WM_KEYDOWN && wp == VK_ESCAPE)) {
+        selection = resizeStart;
+    } else {
+        return msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_COMMAND ? EDIT_HANDLED : EDIT_PASS;
+    }
+    resizeEdge = 0;
+    if (GetCapture() == hwnd)
+        ReleaseCapture();
+    resizeScreenshotEdit(hwnd, &selection);
+    InvalidateRect(hwnd, NULL, FALSE);
+    return EDIT_HANDLED;
+}
+
 // Route locked screenshots to the editor and keep the frozen desktop on deselection.
 static LRESULT CALLBACK selectProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (editing) {
         if (msg == WM_CTLCOLOREDIT)
             return (LRESULT)screenshotTextBrush((HDC)wp);
-        int action = screenshotEditMessage(hwnd, msg, wp, lp);
+        int action = resizeMessage(hwnd, msg, wp, lp);
+        if (action == EDIT_PASS)
+            action = screenshotEditMessage(hwnd, msg, wp, lp);
         if (action == EDIT_DESELECT) {
             editing = FALSE;
             endScreenshotEdit(FALSE);

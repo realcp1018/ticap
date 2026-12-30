@@ -402,6 +402,22 @@ void enableScreenshotUndo(BOOL enabled) {
     }
 }
 
+// Hide both rows while resizing, then re-anchor the same controls without resetting their state.
+void positionScreenshotTools(const RECT *area) {
+    if (!area) {
+        SendMessageW(mainRow.tips, TTM_POP, 0, 0);
+        SendMessageW(options.tips, TTM_POP, 0, 0);
+        ShowWindow(mainRow.hwnd, SW_HIDE);
+        ShowWindow(options.hwnd, SW_HIDE);
+        return;
+    }
+    RECT screen = *area;
+    MapWindowPoints(GetParent(mainRow.hwnd), NULL, (POINT *)&screen, 2);
+    ToolbarRect work = displayWork(captureMonitor(screen));
+    placeRows(work, toolbarOrigin(work, toolbarRect(screen), px(mainRow.width),
+                                  px(TOOLBAR_HEIGHT), px(TOOLBAR_GAP), px(TOOLBAR_INSET), &above));
+}
+
 // Try below, then above, then inset the toolbar inside a screen-sized selection.
 BOOL showScreenshotTools(HWND parent, RECT area) {
     WNDCLASSW wc = {.lpfnWndProc = rowProc, .hInstance = GetModuleHandleW(NULL),
@@ -416,9 +432,6 @@ BOOL showScreenshotTools(HWND parent, RECT area) {
     dpi = active = color = 0;
     brush = grain = line = fontSize = 1;
     canUndo = oval = FALSE;
-    MapWindowPoints(parent, NULL, (POINT *)&area, 2);
-    ToolbarRect work = displayWork(captureMonitor(area));
-    placeRows(work, toolbarOrigin(work, toolbarRect(area), px(mainRow.width),
-                                  px(TOOLBAR_HEIGHT), px(TOOLBAR_GAP), px(TOOLBAR_INSET), &above));
+    positionScreenshotTools(&area);
     return TRUE;
 }

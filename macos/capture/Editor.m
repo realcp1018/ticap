@@ -24,14 +24,18 @@ static NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL
 @property(strong) NSBezierPath *path;
 @property(strong) NSImage *pixels;
 @property(copy) NSString *text;
-@property NSRect rect;
+@property NSRect rect, crop;
 @end
 
 @implementation TCMark
 
 // Store brush paths and a small pixel grid, never a full undo bitmap.
-- (void)drawIn:(NSRect)bounds {
+- (void)drawIn:(NSRect)area {
     [NSGraphicsContext saveGraphicsState];
+    NSRect bounds = {NSZeroPoint, self.crop.size};
+    CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext,
+                          self.crop.origin.x - area.origin.x, self.crop.origin.y - area.origin.y);
+    NSRectClip(bounds);
     if (self.kind == TCMosaic) {
         CGContextRef dc = NSGraphicsContext.currentContext.CGContext;
         CGContextSetLineCap(dc, kCGLineCapRound);
@@ -81,7 +85,6 @@ static NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL
 // Compose selected portions of every display at the highest participating scale.
 - (instancetype)initWithArea:(NSRect)area displays:(NSArray<TCDisplay *> *)displays {
     if ((self = [super init])) {
-        _area = area;
         _displays = displays;
         _marks = [NSMutableArray array];
         _color = NSColor.systemRedColor;
@@ -89,11 +92,7 @@ static NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL
         _grain = 9;
         _line = 3;
         _font = 22;
-        _scale = 1;
-        for (TCDisplay *display in displays)
-            if (NSIntersectsRect(display.frame, area))
-                _scale = MAX(_scale, display.scale);
-        [self rebuild];
+        [self resizeTo:area];
     }
     return self;
 }
@@ -110,15 +109,19 @@ static NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL
                 [display.image drawInRect:NSOffsetRect(display.frame, -area.origin.x, -area.origin.y)];
         }
         for (TCMark *mark in self.marks)
-            [mark drawIn:bounds];
+            [mark drawIn:area];
     });
 }
 
-// Paint the live gesture without committing it on every mouse movement.
-- (void)draw {
-    NSRect bounds = {NSZeroPoint, self.area.size};
-    [self.image drawInRect:bounds];
-    [self.pending drawIn:bounds];
+// During a resize the canvas already shows the frozen desktop. Replay just the marks over it.
+- (void)drawInArea:(NSRect)area {
+    if (NSEqualRects(area, self.area)) {
+        [self.image drawInRect:(NSRect){NSZeroPoint, area.size}];
+        [self.pending drawIn:area];
+    } else {
+        for (TCMark *mark in self.marks)
+            [mark drawIn:area];
+    }
 }
 
 // Commit one gesture and refresh the visible selection.
@@ -153,6 +156,7 @@ static NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL
     if (text.length) {
         TCMark *mark = [TCMark new];
         mark.kind = TCText;
+        mark.crop = self.area;
         mark.size = field.font.pointSize;
         mark.color = field.textColor;
         mark.text = text;
@@ -186,6 +190,7 @@ static NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL
     self.start = NSMakePoint(point.x - self.area.origin.x, point.y - self.area.origin.y);
     TCMark *mark = [TCMark new];
     mark.kind = self.tool;
+    mark.crop = self.area;
     mark.size = self.tool == TCMosaic ? self.brush : self.line;
     mark.color = self.color;
     mark.oval = self.oval;
@@ -370,10 +375,39 @@ static NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL
             b.contentTintColor = NSColor.systemMintColor;
         [row addArrangedSubview:b];
     }
+    [self positionToolsOn:screen];
+}
+
+// Reuse the current toolbar rows and their selected tools after a resize.
+- (void)positionToolsOn:(NSScreen *)screen {
+    CGFloat width = NSWidth(self.bar.frame);
     ToolbarPoint p = toolbarOrigin(TCToolbarRect(screen.visibleFrame), TCToolbarRect(self.area),
                                    width, TOOLBAR_HEIGHT, TOOLBAR_GAP, TOOLBAR_INSET, &_above);
     [self.bar setFrameOrigin:NSMakePoint(p.x, -p.y - TOOLBAR_HEIGHT)];
     [self.bar orderFrontRegardless];
+    [self positionOptions];
+    [self.options orderFrontRegardless];
+}
+
+// Finish live text in its original coordinates before the crop starts changing.
+- (void)beginResize {
+    [self finishText];
+    [self.bar orderOut:nil];
+    [self.options orderOut:nil];
+}
+
+// Render at the highest scale of the displays included in the new crop.
+- (void)resizeTo:(NSRect)area {
+    if (!NSEqualRects(self.area, area)) {
+        self.area = area;
+        self.scale = 1;
+        for (TCDisplay *display in self.displays)
+            if (NSIntersectsRect(display.frame, area))
+                self.scale = MAX(self.scale, display.scale);
+        [self rebuild];
+    }
+    if (self.bar)
+        [self positionToolsOn:TCScreenAt(NSEvent.mouseLocation)];
 }
 
 // Remove editor-only controls before returning to selection or copying the image.

@@ -61,6 +61,14 @@ static void testEditor(void) {
     [editor drag:NSMakePoint(16, 36) shift:NO finished:YES];
     CHECK(green(editor.image, 29, 36) == green(editor.image, 30, 36));
     CHECK(green(editor.image, 30, 12) == 0 && green(display.image, 29, 36) != green(display.image, 30, 36));
+    NSUInteger masked = green(editor.image, 30, 36);
+    [editor beginResize];
+    [editor resizeTo:NSMakeRect(18, 0, 18, 72)];
+    CHECK(NSEqualSizes(editor.image.size, NSMakeSize(18, 72)));
+    [editor resizeTo:NSMakeRect(-20, 8, 48, 56)];
+    CHECK(green(editor.image, 14, 28) == masked && green(editor.image, 13, 28) == masked);
+    [editor resizeTo:display.frame];
+    CHECK(green(editor.image, 8, 36) < 200 && green(editor.image, 30, 36) == masked);
     [editor undo];
     CHECK(green(editor.image, 8, 36) < 200);
     CHECK(green(editor.image, 29, 36) == 255 && green(editor.image, 30, 36) == 0);

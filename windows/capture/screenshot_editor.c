@@ -8,13 +8,13 @@
 typedef struct Mark {
     struct Mark *next;
     ShotTool tool;
-    RECT rect;
+    RECT rect, crop;
     POINT *points;
     int count, capacity;
     WCHAR *text;
 } Mark;
 
-static RECT area;
+static RECT area, canvasArea;
 static HDC source, canvas, grid;
 static HBITMAP image, pixels;
 static HPEN brushPen;
@@ -73,22 +73,64 @@ static void freeMark(Mark *mark) {
     HeapFree(GetProcessHeap(), 0, mark);
 }
 
-// Create a selection-sized bitmap only once the user starts annotating.
-static BOOL prepareCanvas(void) {
-    if (canvas)
+// Paint the annotated overlap first so a newly exposed strip never flashes unmasked pixels.
+static BOOL paintCrop(HDC target, RECT rect) {
+    RECT overlap;
+    int saved = 0;
+    if (canvas && IntersectRect(&overlap, &rect, &canvasArea)) {
+        if (!BitBlt(target, overlap.left, overlap.top, overlap.right - overlap.left, overlap.bottom - overlap.top,
+                    canvas, overlap.left, overlap.top, SRCCOPY))
+            return FALSE;
+        if (EqualRect(&overlap, &rect))
+            return TRUE;
+        saved = SaveDC(target);
+        if (!saved)
+            return FALSE;
+        if (ExcludeClipRect(target, overlap.left, overlap.top, overlap.right, overlap.bottom) == ERROR) {
+            RestoreDC(target, saved);
+            return FALSE;
+        }
+    }
+    BOOL ok = BitBlt(target, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                     source, rect.left, rect.top, SRCCOPY);
+    if (saved)
+        RestoreDC(target, saved);
+    return ok;
+}
+
+// Grow only when drawing in a new region. Keep hidden marks until the final copy.
+static BOOL prepareCanvas(BOOL crop) {
+    RECT next = area;
+    if (canvas && !crop)
+        UnionRect(&next, &canvasArea, &area);
+    if (canvas && EqualRect(&next, &canvasArea))
         return TRUE;
-    int w = area.right - area.left, h = area.bottom - area.top;
-    canvas = CreateCompatibleDC(source);
-    image = CreateCompatibleBitmap(source, w, h);
-    return canvas && image && SelectObject(canvas, image) &&
-           SetViewportOrgEx(canvas, -area.left, -area.top, NULL) &&
-           BitBlt(canvas, area.left, area.top, w, h, source, area.left, area.top, SRCCOPY);
+    HDC dc = CreateCompatibleDC(source);
+    HBITMAP bitmap = CreateCompatibleBitmap(source, next.right - next.left, next.bottom - next.top);
+    if (!dc || !bitmap || !SelectObject(dc, bitmap) || !SetViewportOrgEx(dc, -next.left, -next.top, NULL) ||
+        !paintCrop(dc, next)) {
+        if (dc)
+            DeleteDC(dc);
+        if (bitmap)
+            DeleteObject(bitmap);
+        return FALSE;
+    }
+    if (canvas) {
+        DeleteDC(canvas);
+        DeleteObject(image);
+    }
+    canvas = dc;
+    image = bitmap;
+    canvasArea = next;
+    return TRUE;
 }
 
 // Sample the image before each stroke so overlapping dabs share one pixel grid.
-static BOOL prepareGrid(ShotTool tool) {
+static BOOL prepareGrid(const Mark *mark) {
+    ShotTool tool = mark->tool;
+    RECT crop = mark->crop;
     int grain = tool.grain;
-    int w = area.right - area.left, h = area.bottom - area.top;
+    int w = crop.right - crop.left, h = crop.bottom - crop.top;
     int cols = (w + grain - 1) / grain, rows = (h + grain - 1) / grain;
     grid = CreateCompatibleDC(source);
     pixels = CreateCompatibleBitmap(source, cols, rows);
@@ -98,7 +140,7 @@ static BOOL prepareGrid(ShotTool tool) {
     SetStretchBltMode(grid, HALFTONE);
     SetBrushOrgEx(grid, 0, 0, NULL);
     SetStretchBltMode(canvas, COLORONCOLOR);
-    return StretchBlt(grid, 0, 0, cols, rows, canvas, area.left, area.top, w, h, SRCCOPY);
+    return StretchBlt(grid, 0, 0, cols, rows, canvas, crop.left, crop.top, w, h, SRCCOPY);
 }
 
 // Release the stroke's pen and low-resolution sample when the brush is lifted.
@@ -117,10 +159,12 @@ static void releaseGrid(void) {
 }
 
 // Clip the pixel grid to a round dab or a continuous, round-ended stroke.
-static BOOL mosaicSegment(ShotTool tool, POINT a, POINT b) {
+static BOOL mosaicSegment(const Mark *mark, POINT a, POINT b) {
+    ShotTool tool = mark->tool;
+    RECT crop = mark->crop;
     if (a.x == b.x && a.y == b.y) {
         // GDI regions use bitmap coordinates and exclude the bottom and right edges.
-        int x = a.x - area.left - tool.size / 2, y = a.y - area.top - tool.size / 2;
+        int x = a.x - canvasArea.left - tool.size / 2, y = a.y - canvasArea.top - tool.size / 2;
         HRGN circle = CreateEllipticRgn(x, y, x + tool.size + 1, y + tool.size + 1);
         if (!circle)
             return FALSE;
@@ -133,14 +177,15 @@ static BOOL mosaicSegment(ShotTool tool, POINT a, POINT b) {
         return FALSE;
     RECT bounds;
     int g = tool.grain;
-    if (GetClipBox(canvas, &bounds) == ERROR) {
+    if (IntersectClipRect(canvas, crop.left, crop.top, crop.right, crop.bottom) == ERROR ||
+        GetClipBox(canvas, &bounds) == ERROR) {
         SelectClipRgn(canvas, NULL);
         return FALSE;
     }
-    int left = (bounds.left - area.left) / g, top = (bounds.top - area.top) / g;
-    int w = (bounds.right - area.left + g - 1) / g - left;
-    int h = (bounds.bottom - area.top + g - 1) / g - top;
-    BOOL ok = StretchBlt(canvas, area.left + left * g, area.top + top * g, w * g, h * g,
+    int left = (bounds.left - crop.left) / g, top = (bounds.top - crop.top) / g;
+    int w = (bounds.right - crop.left + g - 1) / g - left;
+    int h = (bounds.bottom - crop.top + g - 1) / g - top;
+    BOOL ok = StretchBlt(canvas, crop.left + left * g, crop.top + top * g, w * g, h * g,
                          grid, left, top, w, h, SRCCOPY);
     SelectClipRgn(canvas, NULL);
     return ok;
@@ -186,10 +231,10 @@ static BOOL drawShape(HDC dc, const Mark *mark) {
 static BOOL applyMark(const Mark *mark) {
     ShotTool tool = mark->tool;
     if (tool.kind == SHOT_MOSAIC) {
-        if (!prepareGrid(tool))
+        if (!prepareGrid(mark))
             return FALSE;
         for (int i = 0; i < mark->count; ++i) {
-            if (!mosaicSegment(tool, mark->points[max(0, i - 1)], mark->points[i]))
+            if (!mosaicSegment(mark, mark->points[max(0, i - 1)], mark->points[i]))
                 return FALSE;
         }
         releaseGrid();
@@ -208,7 +253,11 @@ static BOOL applyMark(const Mark *mark) {
         DeleteObject(font);
         return height != 0;
     }
-    return drawShape(canvas, mark);
+    RECT crop = mark->crop;
+    BOOL ok = IntersectClipRect(canvas, crop.left, crop.top, crop.right, crop.bottom) != ERROR &&
+              drawShape(canvas, mark);
+    SelectClipRgn(canvas, NULL);
+    return ok;
 }
 
 // Store the gesture for undo. Mosaic strokes are already painted incrementally.
@@ -227,8 +276,8 @@ static BOOL commitMark(HWND hwnd, Mark *mark) {
 static BOOL undoMark(HWND hwnd) {
     if (!last)
         return TRUE;
-    if (!BitBlt(canvas, area.left, area.top, area.right - area.left, area.bottom - area.top,
-                source, area.left, area.top, SRCCOPY))
+    if (!BitBlt(canvas, canvasArea.left, canvasArea.top, canvasArea.right - canvasArea.left,
+                canvasArea.bottom - canvasArea.top, source, canvasArea.left, canvasArea.top, SRCCOPY))
         return FALSE;
     Mark *previous = NULL;
     for (Mark *mark = first; mark != last; mark = mark->next) {
@@ -268,7 +317,7 @@ static BOOL extendMark(HWND hwnd, POINT p, BOOL shift) {
             mark->capacity = count;
         }
         mark->points[mark->count++] = p;
-        if (!mosaicSegment(mark->tool, from, p))
+        if (!mosaicSegment(mark, from, p))
             return FALSE;
         SetRect(&dirty, min(from.x, p.x), min(from.y, p.y), max(from.x, p.x) + 1, max(from.y, p.y) + 1);
         int margin = (mark->tool.size + 1) / 2;
@@ -302,19 +351,18 @@ static BOOL extendMark(HWND hwnd, POINT p, BOOL shift) {
 
 // Compose the live outline offscreen to avoid exposing the unmarked image between paints.
 void drawScreenshotEdit(HDC target, RECT dirty) {
-    HDC base = canvas ? canvas : source;
-    int w = dirty.right - dirty.left, h = dirty.bottom - dirty.top;
     if (!pending || pending->tool.kind == SHOT_MOSAIC) {
-        BitBlt(target, dirty.left, dirty.top, w, h, base, dirty.left, dirty.top, SRCCOPY);
+        paintCrop(target, dirty);
         return;
     }
+    int w = dirty.right - dirty.left, h = dirty.bottom - dirty.top;
     HDC preview = CreateCompatibleDC(target);
     HBITMAP buffer = CreateCompatibleBitmap(target, w, min(h, 256));
     if (preview && buffer && SelectObject(preview, buffer)) {
         for (int y = dirty.top; y < dirty.bottom; y += 256) {
             int rows = min(256, dirty.bottom - y);
             SetViewportOrgEx(preview, -dirty.left, -y, NULL);
-            BitBlt(preview, dirty.left, y, w, rows, base, dirty.left, y, SRCCOPY);
+            BitBlt(preview, dirty.left, y, w, rows, canvas, dirty.left, y, SRCCOPY);
             drawShape(preview, pending);
             BitBlt(target, dirty.left, y, w, rows, preview, dirty.left, y, SRCCOPY);
         }
@@ -417,12 +465,13 @@ static BOOL finishInput(HWND hwnd, BOOL keep) {
         return TRUE;
     if (keep && GetWindowTextLengthW(input)) {
         fitInput();
-        if (!prepareCanvas())
+        if (!prepareCanvas(FALSE))
             return FALSE;
         Mark *mark = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Mark));
         if (!mark)
             return FALSE;
         mark->tool = textStyle;
+        mark->crop = area;
         mark->rect = textBox;
         mark->text = readInput();
         if (!mark->text) {
@@ -480,19 +529,20 @@ int screenshotEditMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         anchor = p;
         if (tool.kind == SHOT_TEXT)
             return startInput(hwnd, tool) ? EDIT_HANDLED : EDIT_ERROR;
-        if (!prepareCanvas())
+        if (!prepareCanvas(FALSE))
             return EDIT_ERROR;
         pending = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Mark));
         if (!pending)
             return EDIT_ERROR;
         pending->tool = tool;
+        pending->crop = area;
         if (tool.kind == SHOT_ARROW) {
             dragPoint = p;
             pending->points = HeapAlloc(GetProcessHeap(), 0, ARROW_POINTS * sizeof(POINT));
             if (!pending->points)
                 return EDIT_ERROR;
         }
-        if (tool.kind == SHOT_MOSAIC && (!prepareGrid(tool) || !extendMark(hwnd, p, FALSE)))
+        if (tool.kind == SHOT_MOSAIC && (!prepareGrid(pending) || !extendMark(hwnd, p, FALSE)))
             return EDIT_ERROR;
         SetCapture(hwnd);
         return EDIT_HANDLED;
@@ -543,7 +593,7 @@ int screenshotEditMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return finishInput(hwnd, TRUE) ? EDIT_HANDLED : EDIT_ERROR;
             if (pending && !finishDrag(hwnd))
                 return EDIT_ERROR;
-            return EDIT_COPY;
+            return first && !prepareCanvas(TRUE) ? EDIT_ERROR : EDIT_COPY;
         }
         if (wp == 'Z' && (GetKeyState(VK_CONTROL) & 0x8000) && !pending)
             return undoMark(hwnd) ? EDIT_HANDLED : EDIT_ERROR;
@@ -556,7 +606,7 @@ int screenshotEditMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == SHOT_CANCEL)
             return EDIT_CANCEL;
         if (wp == SHOT_COPY)
-            return finishInput(hwnd, TRUE) ? EDIT_COPY : EDIT_ERROR;
+            return finishInput(hwnd, TRUE) && (!first || prepareCanvas(TRUE)) ? EDIT_COPY : EDIT_ERROR;
         if (wp == SHOT_UNDO && !pending)
             return (input ? finishInput(hwnd, FALSE) : undoMark(hwnd)) ? EDIT_HANDLED : EDIT_ERROR;
         if (wp == SHOT_TOOL_CHANGED && input) {
@@ -573,6 +623,16 @@ BOOL beginScreenshotEdit(HWND hwnd, HDC desktop, RECT selection) {
     source = desktop;
     area = selection;
     return showScreenshotTools(hwnd, selection);
+}
+
+// Commit live text before the first movement and update the crop only on release.
+BOOL resizeScreenshotEdit(HWND hwnd, const RECT *selection) {
+    if (selection)
+        area = *selection;
+    else if (!finishInput(hwnd, TRUE))
+        return FALSE;
+    positionScreenshotTools(selection);
+    return TRUE;
 }
 
 // Transfer the working bitmap to the caller only when there are edits to publish.

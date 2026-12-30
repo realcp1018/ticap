@@ -1,9 +1,34 @@
 #import "TiCap.h"
+#include "../../common/selection.h"
 
 // Keep the drag in global screen coordinates and clip it to the virtual desktop.
 NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
     NSRect rect = NSMakeRect(MIN(start.x, end.x), MIN(start.y, end.y), fabs(end.x - start.x), fabs(end.y - start.y));
     return NSIntersectionRect(NSIntegralRect(rect), desktop);
+}
+
+// Rotate the system's double arrow for the two diagonal pairs of corners.
+static NSCursor *TCResizeCursor(int edge) {
+    if (edge == EDGE_LEFT || edge == EDGE_RIGHT)
+        return NSCursor.resizeLeftRightCursor;
+    if (edge == EDGE_TOP || edge == EDGE_BOTTOM)
+        return NSCursor.resizeUpDownCursor;
+    static NSCursor *diagonal[2];
+    BOOL down = edge == (EDGE_LEFT | EDGE_TOP) || edge == (EDGE_RIGHT | EDGE_BOTTOM);
+    if (!diagonal[down]) {
+        NSImage *arrow = NSCursor.resizeLeftRightCursor.image;
+        NSImage *image = [NSImage imageWithSize:NSMakeSize(32, 32) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+            NSAffineTransform *transform = [NSAffineTransform transform];
+            [transform translateXBy:16 yBy:16];
+            [transform rotateByDegrees:down ? -45 : 45];
+            [transform concat];
+            [arrow drawAtPoint:NSMakePoint(-arrow.size.width / 2, -arrow.size.height / 2)
+                      fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+            return YES;
+        }];
+        diagonal[down] = [[NSCursor alloc] initWithImage:image hotSpot:NSMakePoint(16, 16)];
+    }
+    return diagonal[down];
 }
 
 @interface TCOverlay : NSWindow
@@ -25,6 +50,7 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
 @property(strong) id keys;
 @property NSPoint start;
 @property NSRect area;
+@property int resizeEdge;
 @property BOOL recording, dragging;
 - (void)redraw;
 - (void)selectArea:(NSRect)area region:(BOOL)region;
@@ -90,17 +116,26 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
 // Limit the brush cursor to the part of the selection on this display.
 - (void)resetCursorRects {
     TCSelector *selector = self.selector;
+    NSRect frame = self.display.frame;
+    NSRect local = NSOffsetRect(selector.area, -frame.origin.x, -frame.origin.y);
     if (!selector.brushCursor) {
         [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor];
         if (!self.closeButton.hidden)
             [self addCursorRect:self.closeButton.frame cursor:NSCursor.pointingHandCursor];
-        return;
+    } else {
+        NSRect cut = NSIntersectionRect(local, self.bounds);
+        if (!NSIsEmptyRect(cut))
+            [self addCursorRect:cut cursor:selector.brushCursor];
     }
-    NSRect frame = self.display.frame;
-    NSRect local = NSOffsetRect(selector.area, -frame.origin.x, -frame.origin.y);
-    NSRect cut = NSIntersectionRect(local, self.bounds);
-    if (!NSIsEmptyRect(cut))
-        [self addCursorRect:cut cursor:selector.brushCursor];
+    if (selector.editor) {
+        for (int i = 0; i < SELECTION_EDGE_COUNT; ++i) {
+            int edge = selectionEdges[i];
+            ToolbarRect r = selectionEdgeRect(TCToolbarRect(local), edge, EDGE_REACH);
+            NSRect hit = NSIntersectionRect(NSMakeRect(r.left, -r.bottom, r.right - r.left, r.bottom - r.top), self.bounds);
+            if (!NSIsEmptyRect(hit))
+                [self addCursorRect:hit cursor:TCResizeCursor(edge)];
+        }
+    }
 }
 
 // Draw only the preview decorations into the window, never into the output image.
@@ -121,7 +156,7 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
             [NSGraphicsContext saveGraphicsState];
             NSRectClip(cut);
             CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext, local.origin.x, local.origin.y);
-            [selector.editor draw];
+            [selector.editor drawInArea:area];
             [NSGraphicsContext restoreGraphicsState];
         }
         [NSColor.systemMintColor setStroke];
@@ -134,6 +169,17 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
         NSRectFill(NSMakeRect(NSMinX(self.closeButton.frame), NSMinY(box) + 10, 1, 18));
         [self.hint drawAtPoint:NSMakePoint(NSMinX(box) + HINT_PADDING, round(NSMidY(box) - self.hint.size.height / 2))];
     }
+    if (selector.editor && !selector.resizeEdge) {
+        for (int i = 0; i < SELECTION_EDGE_COUNT; ++i) {
+            ToolbarPoint p = selectionHandle(TCToolbarRect(local), selectionEdges[i]);
+            NSRect grip = NSMakeRect(floor(p.x) - HANDLE_SIZE / 2, floor(-p.y) - HANDLE_SIZE / 2,
+                                     HANDLE_SIZE, HANDLE_SIZE);
+            [[NSColor colorWithRed:0.19 green:0.25 blue:0.34 alpha:1] setFill];
+            NSRectFill(grip);
+            [NSColor.systemMintColor setFill];
+            NSRectFill(NSInsetRect(grip, 1, 1));
+        }
+    }
 }
 
 // Begin either a new rectangle or a gesture in the locked screenshot.
@@ -142,8 +188,16 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
     NSPoint point = [self.window convertPointToScreen:event.locationInWindow];
     selector.start = point;
     selector.dragging = YES;
-    if (selector.editor)
-        [selector.editor mouseDown:point view:self];
+    if (selector.editor) {
+        selector.resizeEdge = selectionEdgeAt(TCToolbarRect(selector.area), point.x, -point.y, EDGE_REACH);
+        if (selector.resizeEdge) {
+            [selector.editor beginResize];
+            [TCResizeCursor(selector.resizeEdge) set];
+            [selector redraw];
+        } else {
+            [selector.editor mouseDown:point view:self];
+        }
+    }
 }
 
 // Normalize reverse drags in global screen coordinates, even across monitor boundaries.
@@ -153,6 +207,25 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
         return;
     selector.dragging = !finished;
     NSPoint point = [self.window convertPointToScreen:event.locationInWindow];
+    if (selector.resizeEdge) {
+        ToolbarRect r = resizeSelection(TCToolbarRect(selector.editor.area), selector.resizeEdge,
+                                        (ToolbarPoint){selector.start.x, -selector.start.y},
+                                        (ToolbarPoint){point.x, -point.y}, TCToolbarRect(TCDesktopBounds()));
+        selector.area = NSMakeRect(r.left, -r.bottom, r.right - r.left, r.bottom - r.top);
+        if (finished) {
+            selector.resizeEdge = 0;
+            [selector.editor resizeTo:selector.area];
+            if (!selector.editor.image) {
+                [selector cancel];
+                NSBeep();
+                return;
+            }
+        } else {
+            [TCResizeCursor(selector.resizeEdge) set];
+        }
+        [selector redraw];
+        return;
+    }
     if (selector.editor) {
         if (selector.brushCursor)
             [(NSPointInRect(point, selector.area) ? selector.brushCursor : NSCursor.arrowCursor) set];
@@ -203,8 +276,11 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
 
 // Refresh all intersecting views in one AppKit drawing cycle.
 - (void)redraw {
-    for (NSWindow *window in self.windows)
+    for (NSWindow *window in self.windows) {
         window.contentView.needsDisplay = YES;
+        if (!self.recording && !self.dragging)
+            [window invalidateCursorRectsForView:window.contentView];
+    }
 }
 
 // Remove event monitors before releasing the windows that own the text field.
@@ -271,6 +347,16 @@ NSRect TCDragSelection(NSPoint start, NSPoint end, NSRect desktop) {
 
 // Keep input-method composition and text undo in the native field editor.
 - (BOOL)handleKey:(NSEvent *)event {
+    if (self.resizeEdge) {
+        if (event.type == NSEventTypeKeyDown && event.keyCode == 53 && !event.isARepeat) {
+            self.dragging = NO;
+            self.resizeEdge = 0;
+            self.area = self.editor.area;
+            [self.editor resizeTo:self.area];
+            [self redraw];
+        }
+        return event.type == NSEventTypeKeyDown;
+    }
     if (event.type == NSEventTypeFlagsChanged) {
         if (self.dragging && self.editor.tool == TCArrow)
             [self.editor drag:NSEvent.mouseLocation shift:(event.modifierFlags & NSEventModifierFlagShift) != 0 finished:NO];

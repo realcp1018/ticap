@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TiCap VERSION 1.2.0 LANGUAGES C CXX)
+project(TiCap VERSION 1.2.1 LANGUAGES C CXX)
 
 option(TICAP_DEV_BUILD "Use the local build timestamp as the application version" ON)
 option(BUILD_TESTING "Build TiCap regression tests" OFF)

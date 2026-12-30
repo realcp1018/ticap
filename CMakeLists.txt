@@ -32,6 +32,7 @@ if(WIN32)
         windows/capture/mp4_writer.cpp
         windows/capture/recording_files.cpp
         windows/ui/toolbar.c
+        windows/ui/toolbar_style.c
         windows/ui/screenshot_tools.c
         windows/ui/tray.c
         windows/ui/record_overlay.c
@@ -66,6 +67,7 @@ if(WIN32)
     endif()
     if(BUILD_TESTING)
         add_executable(ticap_tests tests/windows.c tests/recording.cpp tests/leaks.c
+            windows/ui/toolbar_style.c
             windows/capture/screenshot_editor.c windows/capture/recording_session.c
             windows/capture/recording_files.cpp)
         # Track production sources included directly by the tests.

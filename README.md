@@ -21,8 +21,9 @@ Double-click `ticap.exe` to open the floating toolbar. Installation is optional.
   <img src="docs/images/toolbar.png" alt="TiCap toolbar with the screenshot button on the left and the record button on the right" width="99">
 </p>
 
-- **Take a screenshot** by clicking the camera on the left and dragging to select an area. You can circle a detail, draw an arrow, add a note, or pixelate text. Click the check mark to copy the image.
-- **Record your screen** by clicking the round button on the right and dragging to select an area. Release the mouse to start. Click the stop button next to the timer to finish.
+- **Take a screenshot** by clicking the camera and dragging to select an area. You can circle a detail, draw an arrow, add a note, or pixelate text. Click the check mark to copy the image.
+- **Record your screen** by clicking the round button on the right and dragging to select an area. Release the mouse to start. Click the red square next to the timer to stop and save.
+- **Cancel a recording** by clicking × on the timer. Recording continues while you decide. Choose **Continue** to return to the timer or **Discard** to delete this recording and leave the clipboard unchanged.
 
 ![A dashed border marks the recording area, with the timer and stop button above it](docs/images/recording.png)
 

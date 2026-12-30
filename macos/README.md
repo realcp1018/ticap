@@ -15,6 +15,8 @@ Move `bin/TiCap.app` to Applications before opening it. The build uses a local a
 
 Right-click the toolbar to hide it. Click the menu bar icon or reopen TiCap to bring it back. During recording, clicking the icon brings the timer to that display. Right-click or Control-click the icon to open the menu at any time.
 
+Click the red square to stop and save. Click × to choose **Continue** or **Discard** while recording continues. Discarding deletes this recording and leaves the clipboard unchanged.
+
 Use Language to switch between English and Simplified Chinese. In Settings, click a shortcut and press one or two modifiers with a letter, number, symbol, function key or navigation key. Escape cancels the change. Clear disables a shortcut and Reset restores its default. Global shortcuts do not trigger captures or toggle the toolbar while Settings has focus.
 
 Recording cleanup is off by default. When enabled, TiCap checks the selected folder at launch and moves older TiCap recordings to the Trash. The retention period uses the file's last modification time and defaults to 7 days. Type a value from 1 to 365 or use the Up and Down keys. Subfolders, hidden files, links and read-only files are skipped.

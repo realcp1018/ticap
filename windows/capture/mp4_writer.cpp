@@ -172,6 +172,7 @@ HRESULT saveVideo(Recording *job) {
     TICAP_CHECK_HR(options->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, FALSE));
     ComPtr<IMFByteStream> file;
     TICAP_CHECK_HR(MFCreateFile(MF_ACCESSMODE_WRITE, MF_OPENMODE_FAIL_IF_EXIST, MF_FILEFLAGS_NONE, job->path, &file));
+    job->fileCreated = TRUE;
     ComPtr<IMFSinkWriter> writer;
     hr = MFCreateSinkWriterFromURL(job->path, file.Get(), options.Get(), &writer);
     if (SUCCEEDED(hr))

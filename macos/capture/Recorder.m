@@ -68,6 +68,14 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
     if (!url && _startedWriting)
         TCDiscardIncompleteRecording(_writer.outputURL, _writer.status == AVAssetWriterStatusCancelled && !error);
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.cancelled && self->_startedWriting) {
+            NSURL *output = self->_writer.outputURL;
+            TCDiscardIncompleteRecording(output, YES);
+            NSError *failure = [NSFileManager.defaultManager fileExistsAtPath:output.path] ?
+                TCError(TCLabel(@"录屏已取消，但无法删除本次录屏文件。", @"Recording canceled, but the video file could not be deleted.")) : nil;
+            self.finished(nil, failure);
+            return;
+        }
         // ScreenCaptureKit can report the disconnect before AppKit posts the layout change.
         BOOL disconnected = [error.domain isEqualToString:SCStreamErrorDomain] && [self checkDisplays];
         self.finished(url, disconnected ? nil : error);
@@ -278,7 +286,17 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
 
 // Finalization runs on the same queue as the encoder.
 - (void)stop {
+    if (_stopping)
+        return;
     _stopping = YES;
     dispatch_async(_queue, ^{ [self finish:nil]; });
+}
+
+// Decide on the main thread whether to discard the file once the encoder closes it.
+- (void)cancel {
+    if (!_stopping) {
+        _cancelled = YES;
+        [self stop];
+    }
 }
 @end

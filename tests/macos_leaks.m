@@ -4,6 +4,7 @@
 #include "check.h"
 
 TCEditor *testEditor(BOOL copy);
+static BOOL discard;
 
 @interface TCSyntheticStream : NSObject
 @end
@@ -37,7 +38,11 @@ SCStream *testStream(void) { return (id)[TCSyntheticStream new]; }
         if (self->_closing)
             return;
         if (index == 4) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [self stop]; });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (discard)
+                    [self cancel];
+                [self stop];
+            });
             return;
         }
         if (!index) {
@@ -84,10 +89,16 @@ static TCRecorder *recordOnce(NSURL *folder) {
     recorder.finished = ^(NSURL *file, NSError *error) {
         if (error)
             NSLog(@"%@", error);
-        CHECK(started && !done && weakRecorder.stopping && file && !error);
+        CHECK(started && !done && weakRecorder.stopping && !error);
         NSFileManager *files = NSFileManager.defaultManager;
-        CHECK([files attributesOfItemAtPath:file.path error:NULL].fileSize > 0);
-        CHECK([files removeItemAtURL:file error:NULL]);
+        if (discard) {
+            CHECK(!file && weakRecorder.cancelled);
+            NSArray *outputs = [files contentsOfDirectoryAtPath:folder.path error:NULL];
+            CHECK(outputs && !outputs.count);
+        } else {
+            CHECK(file && [files attributesOfItemAtPath:file.path error:NULL].fileSize > 0);
+            CHECK([files removeItemAtURL:file error:NULL]);
+        }
         done = YES;
     };
     [recorder start:@[] area:NSMakeRect(0, 0, 320, 180) folder:folder];
@@ -130,9 +141,10 @@ void testLeaks(BOOL recording) {
     enum { warmup = 5, batch = 10 };
     for (int i = 1 - warmup; i <= rounds; ++i) {
         @autoreleasepool {
-            if (recording)
+            if (recording) {
+                discard = i == 1 - warmup;
                 [sessions addObject:recordOnce(folder)];
-            else
+            } else
                 [sessions addObject:testEditor(i % 2 != 0)];
         }
         if (i < 0 || i % batch)

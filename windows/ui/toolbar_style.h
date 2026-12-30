@@ -2,30 +2,44 @@
 #include <windows.h>
 #include "../../common/toolbar.h"
 
-enum { TOOLBAR_CORNER = 24 };
-static const COLORREF toolbarFill = RGB(53, 68, 89);
-static const COLORREF toolbarMint = RGB(119, 248, 211);
+// Convert the shared palette to GDI's byte order.
+static inline COLORREF barColor(unsigned rgb) {
+    return RGB(rgb >> 16, rgb >> 8, rgb);
+}
 
-// Paint the same two-tone rim and fill inside a rounded toolbar or hint.
-static inline void drawToolbarFrame(HDC dc, int width) {
-    SelectObject(dc, GetStockObject(DC_BRUSH));
+// Paint the content on a solid base before compositing the rounded edge.
+static inline void fillToolbar(HDC dc, int width) {
+    RECT frame = {0, 0, width, TOOLBAR_HEIGHT};
+    HBRUSH brush = GetStockObject(DC_BRUSH);
+    SelectObject(dc, brush);
     SelectObject(dc, GetStockObject(NULL_PEN));
-    SetDCBrushColor(dc, RGB(31, 43, 60));
-    Rectangle(dc, 0, 0, width, TOOLBAR_HEIGHT);
-    SetDCBrushColor(dc, RGB(144, 163, 186));
-    RoundRect(dc, 1, 1, width - 1, TOOLBAR_HEIGHT - 1, TOOLBAR_CORNER - 2, TOOLBAR_CORNER - 2);
-    SetDCBrushColor(dc, toolbarFill);
-    RoundRect(dc, 2, 2, width - 2, TOOLBAR_HEIGHT - 2, TOOLBAR_CORNER - 4, TOOLBAR_CORNER - 4);
+    SetDCBrushColor(dc, barColor(BAR_NAVY));
+    FillRect(dc, &frame, brush);
+}
+
+void compositeBar(HDC content, HWND window, HDC target, RECT bounds, double radius, double rim, BYTE opacity);
+
+// Layered windows need a paint request even when Windows has no dirty region.
+static inline void redrawBar(HWND window) {
+    RedrawWindow(window, NULL, NULL, RDW_INTERNALPAINT);
+}
+
+// Match the frame to the window's current pixel size, including fractional scaling.
+static inline void presentToolbar(HWND window, HDC content, int radius) {
+    RECT bounds;
+    GetClientRect(window, &bounds);
+    double scale = bounds.bottom / (double)TOOLBAR_HEIGHT;
+    compositeBar(content, window, NULL, bounds, radius * scale, scale, 255);
 }
 
 // Share the cancel icon between the selection hint and the screenshot tools.
 static inline void drawToolbarClose(HDC dc, int x, BOOL hover) {
     int y = TOOLBAR_HEIGHT / 2;
     if (hover) {
-        SetDCBrushColor(dc, RGB(73, 91, 115));
-        RoundRect(dc, x - 15, y - 14, x + 15, y + 14, 12, 12);
+        SetDCBrushColor(dc, barColor(BAR_HOVER));
+        RoundRect(dc, x - 14, y - 14, x + 14, y + 14, 18, 18);
     }
-    HPEN pen = CreatePen(PS_SOLID, 2, RGB(255, 148, 148));
+    HPEN pen = CreatePen(PS_SOLID, 2, barColor(hover ? BAR_RED : BAR_MUTED));
     HGDIOBJ old = SelectObject(dc, pen);
     MoveToEx(dc, x - 6, y - 6, NULL);
     LineTo(dc, x + 6, y + 6);

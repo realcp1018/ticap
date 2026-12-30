@@ -109,10 +109,10 @@ static void selectTo(LPARAM pos) {
 // Center the localized selection hint on the primary display and highlight its keys.
 static void drawSelectionHint(HDC target, int center, int top, int dpi) {
     const WCHAR *parts[] = {
-        recording ? UI("框选录屏", "Drag to record") : UI("框选截图", "Drag to select a screenshot"),
-        L"   ·   ", L"Enter", recording ? UI(" 当前屏幕录屏", " to record current screen") : UI(" 选中当前屏幕", " to select current screen"),
-        L"   ·   ", L"Alt+Enter", recording ? UI(" 所有屏幕录屏", " to record all screens") : UI(" 选中所有屏幕", " to select all screens"),
-        L"   ·   ", L"ESC", UI(" 或右键取消", " or right-click to cancel")
+        recording ? UI("框选录屏", "Drag to record") : UI("框选截图", "Drag to select"),
+        NULL, L"Enter", recording ? UI(" 当前屏幕录屏", " current screen") : UI(" 选中当前屏幕", " current screen"),
+        NULL, L"Alt+Enter", recording ? UI(" 所有屏幕录屏", " all screens") : UI(" 选中所有屏幕", " all screens"),
+        NULL, L"Esc", UI(" 或右键取消", " or right-click to cancel")
     };
     if (tooSmall)
         parts[0] = UI("录屏区域过小，请重新框选", "Region too small. Drag again");
@@ -120,13 +120,21 @@ static void drawSelectionHint(HDC target, int center, int top, int dpi) {
     SetMapMode(dc, MM_ANISOTROPIC);
     SetWindowExtEx(dc, 1, 1, NULL);
     SetViewportExtEx(dc, 4, 4, NULL);
-    HFONT font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+    HFONT font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
-    SelectObject(dc, font);
+    HFONT keyFont = CreateFontW(-13, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     SIZE sizes[ARRAYSIZE(parts)];
     int width = 2 * HINT_PADDING + HINT_CLOSE_WIDTH;
     for (int i = 0; i < ARRAYSIZE(parts); ++i) {
-        GetTextExtentPoint32W(dc, parts[i], lstrlenW(parts[i]), &sizes[i]);
+        if (parts[i]) {
+            BOOL key = i % 3 == 2;
+            SelectObject(dc, key ? keyFont : font);
+            GetTextExtentPoint32W(dc, parts[i], lstrlenW(parts[i]), &sizes[i]);
+            if (key)
+                sizes[i].cx += 12;
+        } else
+            sizes[i].cx = 16;
         width += sizes[i].cx;
     }
     // Drop the screen shortcuts first, then the prompt if only the cancel controls fit.
@@ -144,35 +152,36 @@ static void drawSelectionHint(HDC target, int center, int top, int dpi) {
     }
     HBITMAP bitmap = CreateCompatibleBitmap(target, width * 4, TOOLBAR_HEIGHT * 4);
     SelectObject(dc, bitmap);
-    drawToolbarFrame(dc, width);
+    fillToolbar(dc, width);
     SetBkMode(dc, TRANSPARENT);
     int x = HINT_PADDING;
     for (int i = 0; i < ARRAYSIZE(parts); ++i) {
         if (!sizes[i].cx)
             continue;
-        SetTextColor(dc, i % 3 == 2 ? toolbarMint : RGB(255, 255, 255));
-        TextOutW(dc, x, (TOOLBAR_HEIGHT - sizes[i].cy) / 2, parts[i], lstrlenW(parts[i]));
+        if (parts[i]) {
+            BOOL key = i % 3 == 2;
+            if (key) {
+                SetDCBrushColor(dc, barColor(BAR_HOVER));
+                RoundRect(dc, x, 8, x + sizes[i].cx, TOOLBAR_HEIGHT - 8, 12, 12);
+            }
+            SelectObject(dc, key ? keyFont : font);
+            SetTextColor(dc, barColor(!i || key ? BAR_TEXT : BAR_MUTED));
+            TextOutW(dc, x + (key ? 6 : 0), (TOOLBAR_HEIGHT - sizes[i].cy) / 2, parts[i], lstrlenW(parts[i]));
+        }
         x += sizes[i].cx;
     }
     int split = width - HINT_CLOSE_WIDTH;
-    SetDCBrushColor(dc, RGB(92, 112, 135));
-    Rectangle(dc, split, 10, split + 1, 28);
     drawToolbarClose(dc, split + HINT_CLOSE_WIDTH / 2, closeHot);
     int w = MulDiv(width, dpi, 96), h = MulDiv(TOOLBAR_HEIGHT, dpi, 96);
-    int left = center - w / 2, corner = MulDiv(TOOLBAR_CORNER, dpi, 96);
+    int left = center - w / 2;
     SetRect(&hintBounds, left, top, left + w, top + h);
     SetRect(&closeBounds, left + MulDiv(split, dpi, 96), top, left + w, top + h);
-    int saved = SaveDC(target);
-    HRGN region = CreateRoundRectRgn(left, top, left + w + 1, top + h + 1, corner, corner);
-    ExtSelectClipRgn(target, region, RGN_AND);
-    DeleteObject(region);
-    SetStretchBltMode(target, HALFTONE);
-    SetBrushOrgEx(target, 0, 0, NULL);
-    StretchBlt(target, left, top, w, h, dc, 0, 0, width, TOOLBAR_HEIGHT, SRCCOPY);
-    RestoreDC(target, saved);
+    double scale = dpi / 96.0;
+    compositeBar(dc, NULL, target, hintBounds, TOOLBAR_RADIUS * scale, scale, 255);
     DeleteDC(dc);
     DeleteObject(bitmap);
     DeleteObject(font);
+    DeleteObject(keyFont);
 }
 
 // Invalidate only the strips swept by moving edges, including the old border.
@@ -213,10 +222,10 @@ static void drawHandles(HDC dc) {
     for (int i = 0; i < ARRAYSIZE(selectionEdges); ++i) {
         ToolbarPoint p = selectionHandle(toolbarRect(selection), selectionEdges[i]);
         RECT grip = {(LONG)p.x - radius, (LONG)p.y - radius, (LONG)p.x + radius + 1, (LONG)p.y + radius + 1};
-        SetDCBrushColor(dc, toolbarFill);
+        SetDCBrushColor(dc, barColor(BAR_NAVY));
         FillRect(dc, &grip, GetStockObject(DC_BRUSH));
         InflateRect(&grip, -1, -1);
-        SetDCBrushColor(dc, toolbarMint);
+        SetDCBrushColor(dc, barColor(BAR_MINT));
         FillRect(dc, &grip, GetStockObject(DC_BRUSH));
     }
 }
@@ -229,7 +238,7 @@ static void drawPreview(HWND hwnd) {
     int saved = editing && !resizeEdge ? SaveDC(dc) : 0;
     if (selected) {
         RECT inner = selection, copy;
-        SetDCBrushColor(dc, RGB(101, 232, 196));
+        SetDCBrushColor(dc, barColor(BAR_MINT));
         for (int i = 0; i < SELECTION_BORDER && !IsRectEmpty(&inner); ++i) {
             FrameRect(dc, &inner, GetStockObject(DC_BRUSH));
             InflateRect(&inner, -1, -1);

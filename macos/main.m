@@ -128,10 +128,11 @@
 // Deliver the completed movie even if a display was disconnected mid-recording.
 - (void)movieReady:(NSURL *)file area:(NSRect)area error:(NSError *)error {
     BOOL displayChanged = self.recorder.displayChanged;
+    BOOL cancelled = self.recorder.cancelled;
     [self.controls hideRecording];
     self.recorder = nil;
     [self restore];
-    if (file || (displayChanged && !error))
+    if (file || ((displayChanged || cancelled) && !error))
         [self.controls publishMovie:file area:area copy:file && TCCopyMovies() displayChanged:displayChanged];
     if (self.quitting)
         [NSApp replyToApplicationShouldTerminate:YES];
@@ -202,6 +203,10 @@
     } else if (self.recorder) {
         if (action == TCRecord)
             [self stopRecording];
+        else if (action == TCDiscardRecording && !self.recorder.stopping) {
+            [self.controls hideRecording];
+            [self.recorder cancel];
+        }
     } else if (!self.selector && !NSApp.modalWindow) {
         if (action == TCShot || action == TCRecord)
             [self select:action == TCRecord];

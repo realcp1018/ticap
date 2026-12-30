@@ -711,7 +711,7 @@ static BOOL finishDrag(HWND hwnd, BOOL keep) {
 // Back out of one interaction at a time, preserving completed annotations until deselection.
 static int escapeEdit(HWND hwnd) {
     HWND captured = GetCapture();
-    if (captured && IsChild(hwnd, captured)) {
+    if (captured && (IsChild(hwnd, captured) || GetWindow(captured, GW_OWNER) == hwnd)) {
         SendMessageW(captured, WM_CANCELMODE, 0, 0);
         return EDIT_HANDLED;
     }
@@ -857,7 +857,7 @@ int screenshotEditMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         HDC dc = item->hDC;
         int side = item->rcItem.right;
-        SetDCBrushColor(dc, item->itemState & ODS_SELECTED ? RGB(167, 56, 64) : toolbarFill);
+        SetDCBrushColor(dc, item->itemState & ODS_SELECTED ? RGB(167, 56, 64) : barColor(BAR_NAVY));
         FillRect(dc, &item->rcItem, GetStockObject(DC_BRUSH));
         int saved = SaveDC(dc);
         SetMapMode(dc, MM_ANISOTROPIC);

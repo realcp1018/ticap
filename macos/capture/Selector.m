@@ -65,7 +65,7 @@ static NSCursor *TCResizeCursor(int edge) {
 @property(weak) TCSelector *selector;
 @property(strong) TCDisplay *display;
 @property(strong) NSButton *closeButton;
-@property(strong) NSAttributedString *hint;
+@property(copy) NSArray<NSString *> *hint;
 @property NSRect hintBounds;
 @end
 
@@ -77,41 +77,75 @@ static NSCursor *TCResizeCursor(int edge) {
 // Use the same cancellation path as a right-click on the canvas.
 - (void)cancelSelection:(NSButton *)sender { [self.selector cancel]; }
 
+// Use the same spacing to measure and draw the prompt, key caps and descriptions.
+- (CGFloat)layoutHint:(NSRect)box {
+    CGFloat x = NSMinX(box) + HINT_PADDING;
+    for (NSUInteger i = 0; i < self.hint.count; ++i) {
+        NSString *text = self.hint[i];
+        BOOL key = i % 2;
+        if (key && (i > 1 || self.hint.firstObject.length))
+            x += 16;
+        NSFont *font = [NSFont systemFontOfSize:key ? 12 : 14 weight:i ? NSFontWeightRegular : NSFontWeightSemibold];
+        NSDictionary *style = @{NSFontAttributeName:font,
+                                NSForegroundColorAttributeName:TCColor(key || !i ? BAR_TEXT : BAR_MUTED)};
+        NSSize size = [text sizeWithAttributes:style];
+        CGFloat width = ceil(size.width) + (key ? 12 : 0);
+        if (!NSIsEmptyRect(box)) {
+            if (key) {
+                [TCColor(BAR_HOVER) setFill];
+                NSRect cap = NSMakeRect(x, NSMinY(box) + 8, width, 22);
+                [[NSBezierPath bezierPathWithRoundedRect:cap xRadius:6 yRadius:6] fill];
+            }
+            [text drawAtPoint:NSMakePoint(x + (key ? 6 : 0), round(NSMidY(box) - size.height / 2)) withAttributes:style];
+        }
+        x += width;
+    }
+    return x - NSMinX(box) + HINT_PADDING + HINT_CLOSE_WIDTH;
+}
+
 // Use a native button so a press on the cross never begins a drag on the canvas.
 - (void)prepareHint {
     BOOL recording = self.selector.recording;
     NSString *prompt = recording ? TCLabel(@"框选录屏", @"Drag to record") : TCLabel(@"框选截图", @"Drag to select");
-    NSString *shortcuts = recording ?
-        TCLabel(@"  ·  Return 当前屏幕录屏  ·  ⌥Return 所有屏幕录屏", @"  ·  Return current screen  ·  ⌥Return all screens") :
-        TCLabel(@"  ·  Return 选中当前屏幕  ·  ⌥Return 选中所有屏幕", @"  ·  Return current screen  ·  ⌥Return all screens");
-    NSString *cancel = TCLabel(@"ESC 或右键取消", @"ESC or right-click to cancel");
-    NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:14],
-                            NSForegroundColorAttributeName:NSColor.whiteColor};
-    CGFloat extra = 2 * HINT_PADDING + HINT_CLOSE_WIDTH;
-    NSString *text = [NSString stringWithFormat:@"%@%@  ·  %@", prompt, shortcuts, cancel];
-    if ([text sizeWithAttributes:style].width + extra > NSWidth(self.bounds)) {
-        text = [NSString stringWithFormat:@"%@  ·  %@", prompt, cancel];
-        if ([text sizeWithAttributes:style].width + extra > NSWidth(self.bounds))
-            text = cancel;
+    NSString *current = TCLabel(recording ? @" 当前屏幕录屏" : @" 选中当前屏幕", @" current screen");
+    NSString *all = TCLabel(recording ? @" 所有屏幕录屏" : @" 选中所有屏幕", @" all screens");
+    NSString *cancel = TCLabel(@" 或右键取消", @" or right-click to cancel");
+    self.hint = @[prompt, @"Return", current, @"⌥Return", all, @"Esc", cancel];
+    CGFloat width = [self layoutHint:NSZeroRect];
+    if (width > NSWidth(self.bounds)) {
+        self.hint = @[prompt, @"Esc", cancel];
+        width = [self layoutHint:NSZeroRect];
+        if (width > NSWidth(self.bounds)) {
+            self.hint = @[@"", @"Esc", cancel];
+            width = [self layoutHint:NSZeroRect];
+        }
     }
-    self.hint = [[NSAttributedString alloc] initWithString:text attributes:style];
-    CGFloat width = ceil(self.hint.size.width) + extra;
     self.hintBounds = NSMakeRect(round(NSMidX(self.bounds) - width / 2), NSMaxY(self.bounds) - 88, width, TOOLBAR_HEIGHT);
     NSString *label = recording ? TCLabel(@"取消录屏", @"Cancel recording") : TCLabel(@"取消截图", @"Cancel screenshot");
     NSImage *icon = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:label];
     self.closeButton = [NSButton buttonWithImage:icon target:self action:@selector(cancelSelection:)];
     self.closeButton.bordered = NO;
-    self.closeButton.contentTintColor = NSColor.systemRedColor;
+    self.closeButton.contentTintColor = TCColor(BAR_MUTED);
     self.closeButton.frame = NSMakeRect(NSMaxX(self.hintBounds) - HINT_CLOSE_WIDTH, NSMinY(self.hintBounds),
                                        HINT_CLOSE_WIDTH, TOOLBAR_HEIGHT);
+    [self.closeButton addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+        owner:self userInfo:nil]];
     self.closeButton.hidden = YES;
     [self addSubview:self.closeButton];
 }
+
+// Highlight only the close button while the pointer is over it.
+- (void)mouseEntered:(NSEvent *)event { self.closeButton.contentTintColor = TCColor(BAR_RED); }
+
+// Restore the neutral close icon after the pointer leaves.
+- (void)mouseExited:(NSEvent *)event { self.closeButton.contentTintColor = TCColor(BAR_MUTED); }
 
 // Keep the button and the painted hint on the same display and out of the editor.
 - (void)viewWillDraw {
     BOOL hidden = !self.window.isKeyWindow || !NSIsEmptyRect(self.selector.area);
     if (self.closeButton.hidden != hidden) {
+        self.closeButton.contentTintColor = TCColor(BAR_MUTED);
         self.closeButton.hidden = hidden;
         [self.window invalidateCursorRectsForView:self];
     }
@@ -164,29 +198,33 @@ static NSCursor *TCResizeCursor(int edge) {
             [selector.editor drawInArea:area window:self.window];
             [NSGraphicsContext restoreGraphicsState];
         }
-        [NSColor.systemMintColor setStroke];
+        [TCColor(BAR_MINT) setStroke];
         [NSBezierPath strokeRect:NSInsetRect(local, 0.5, 0.5)];
     } else if (!self.closeButton.hidden) {
         NSRect box = self.hintBounds;
-        [[NSColor colorWithRed:0.18 green:0.24 blue:0.32 alpha:0.98] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:box xRadius:12 yRadius:12] fill];
-        [[NSColor colorWithWhite:1 alpha:0.24] setFill];
-        NSRectFill(NSMakeRect(NSMinX(self.closeButton.frame), NSMinY(box) + 10, 1, 18));
-        NSAttributedString *hint = self.hint;
-        if (selector.tooSmall)
-            hint = [[NSAttributedString alloc] initWithString:TCLabel(@"录屏区域过小，请重新框选", @"Region too small. Drag again.")
-                attributes:[hint attributesAtIndex:0 effectiveRange:NULL]];
-        [hint drawAtPoint:NSMakePoint(round(NSMidX(box) - (HINT_CLOSE_WIDTH + hint.size.width) / 2),
-                                      round(NSMidY(box) - hint.size.height / 2))];
+        NSBezierPath *bar = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(box, 0.5, 0.5)
+                                                           xRadius:TOOLBAR_RADIUS - 0.5 yRadius:TOOLBAR_RADIUS - 0.5];
+        [TCColor(BAR_NAVY) setFill];
+        [bar fill];
+        [TCColor(BAR_MINT) setStroke];
+        [bar stroke];
+        if (selector.tooSmall) {
+            NSString *hint = TCLabel(@"录屏区域过小，请重新框选", @"Region too small. Drag again.");
+            NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:14], NSForegroundColorAttributeName:TCColor(BAR_TEXT)};
+            NSSize size = [hint sizeWithAttributes:style];
+            [hint drawAtPoint:NSMakePoint(round(NSMidX(box) - (HINT_CLOSE_WIDTH + size.width) / 2),
+                                          round(NSMidY(box) - size.height / 2)) withAttributes:style];
+        } else
+            [self layoutHint:box];
     }
     if (selector.editor && !selector.resizeEdge) {
         for (int i = 0; i < SELECTION_EDGE_COUNT; ++i) {
             ToolbarPoint p = selectionHandle(TCToolbarRect(local), selectionEdges[i]);
             NSRect grip = NSMakeRect(floor(p.x) - HANDLE_SIZE / 2, floor(-p.y) - HANDLE_SIZE / 2,
                                      HANDLE_SIZE, HANDLE_SIZE);
-            [[NSColor colorWithRed:0.19 green:0.25 blue:0.34 alpha:1] setFill];
+            [TCColor(BAR_NAVY) setFill];
             NSRectFill(grip);
-            [NSColor.systemMintColor setFill];
+            [TCColor(BAR_MINT) setFill];
             NSRectFill(NSInsetRect(grip, 1, 1));
         }
     }

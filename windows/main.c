@@ -59,8 +59,8 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_COMMAND:
         if (recordingActive()) {
-            if (LOWORD(wp) == RECORD || LOWORD(wp) == QUIT)
-                stopRecording(LOWORD(wp) == QUIT);
+            if (LOWORD(wp) == RECORD || LOWORD(wp) == QUIT || LOWORD(wp) == DISCARD_RECORDING)
+                stopRecording(LOWORD(wp));
             return 0;
         }
         if (LOWORD(wp) == REGION || LOWORD(wp) == FULL_SCREEN)

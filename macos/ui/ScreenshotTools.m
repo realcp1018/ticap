@@ -1,7 +1,14 @@
 #import "ScreenshotTools.h"
 #import "Toolbar.h"
 #import "TiCap.h"
+#import <QuartzCore/QuartzCore.h>
 #include "../../common/arrow.h"
+
+// Mark the current tool and its attributes with both a tint and a rounded fill.
+static void highlightTool(NSButton *button, BOOL selected) {
+    button.contentTintColor = TCColor(selected ? BAR_MINT : BAR_TEXT);
+    button.layer.backgroundColor = selected ? TCColor(BAR_SELECTED).CGColor : NULL;
+}
 
 // Use the same filled outline for the toolbar icon and the draggable annotation.
 NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, NSSize bounds) {
@@ -86,7 +93,7 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
     NSArray *colors = @[NSColor.systemRedColor, NSColor.systemYellowColor, NSColor.systemBlueColor,
                         NSColor.whiteColor, NSColor.blackColor];
     NSInteger count = self.tool == TCShape ? 10 : self.tool == TCMosaic ? 6 : 8;
-    self.options = TCBar(NSMakeSize(10 + 32 * count, TOOLBAR_HEIGHT));
+    self.options = TCBar(NSMakeSize(10 + 32 * count, TOOLBAR_HEIGHT), YES);
     self.options.level = self.bar.level;
     self.bar.otherRow = self.options;
     self.options.otherRow = self.bar;
@@ -95,7 +102,7 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
         for (NSInteger i = 0; i < 2; ++i) {
             NSButton *b = TCButton(i ? @"circle" : @"rectangle",
                 i ? TCLabel(@"椭圆", @"Ellipse") : TCLabel(@"矩形", @"Rectangle"), self, @selector(option:), i);
-            b.contentTintColor = i == self.oval ? NSColor.systemMintColor : NSColor.whiteColor;
+            highlightTool(b, i == self.oval);
             [row addArrangedSubview:b];
         }
     }
@@ -109,7 +116,7 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
         NSButton *b = TCButton(self.tool == TCText ? @"textformat" : @"circle.fill",
             [NSString stringWithFormat:@"%@ %.0f", hint, size], self, @selector(option:), 10 + i);
         b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:7 + 4 * i weight:NSFontWeightMedium];
-        b.contentTintColor = size == value ? NSColor.systemMintColor : NSColor.whiteColor;
+        highlightTool(b, size == value);
         [row addArrangedSubview:b];
     }
     if (self.tool == TCMosaic) {
@@ -117,16 +124,20 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
             CGFloat grain = (CGFloat[]){5, 9, 16}[i];
             NSButton *b = TCButton(@[@"square.grid.3x3.fill", @"square.grid.2x2.fill", @"square.fill"][i],
                 [NSString stringWithFormat:@"%@ %.0f", TCLabel(@"颗粒", @"Pixel size"), grain], self, @selector(option:), 20 + i);
-            b.contentTintColor = grain == self.grain ? NSColor.systemMintColor : NSColor.whiteColor;
+            highlightTool(b, grain == self.grain);
             [row addArrangedSubview:b];
         }
     } else {
         NSArray *names = @[TCLabel(@"红色", @"Red"), TCLabel(@"黄色", @"Yellow"), TCLabel(@"蓝色", @"Blue"),
                            TCLabel(@"白色", @"White"), TCLabel(@"黑色", @"Black")];
         for (NSInteger i = 0; i < (NSInteger)colors.count; ++i) {
-            NSButton *b = TCButton([self.color isEqual:colors[i]] ? @"checkmark.circle.fill" : @"circle.fill",
-                names[i], self, @selector(option:), 30 + i);
+            NSButton *b = TCButton(@"circle.fill", names[i], self, @selector(option:), 30 + i);
             b.contentTintColor = colors[i];
+            if ([self.color isEqual:colors[i]]) {
+                b.layer.cornerRadius = 14;
+                b.layer.borderWidth = 2;
+                b.layer.borderColor = TCColor(BAR_MINT).CGColor;
+            }
             [row addArrangedSubview:b];
         }
     }
@@ -147,7 +158,7 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
     NSStackView *row = (NSStackView *)self.bar.contentView;
     for (NSButton *b in row.arrangedSubviews)
         if ([b isKindOfClass:NSButton.class] && b.tag < TCUndo)
-            b.contentTintColor = b.tag == self.tool ? NSColor.systemMintColor : NSColor.whiteColor;
+            highlightTool(b, b.tag == self.tool);
     [self showOptions];
 }
 
@@ -162,10 +173,10 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
     NSArray *symbols = @[@"square.grid.3x3.fill", @"square.on.circle", @"arrow.up.right", @"textformat",
                          @"arrow.uturn.backward", @"xmark", @"checkmark"];
     CGFloat width = 30 + 32 * symbols.count;
-    self.bar = TCBar(NSMakeSize(width, TOOLBAR_HEIGHT));
+    self.bar = TCBar(NSMakeSize(width, TOOLBAR_HEIGHT), YES);
     self.bar.level = NSScreenSaverWindowLevel + 1;
     NSStackView *row = (NSStackView *)self.bar.contentView;
-    [row addArrangedSubview:TCGrip()];
+    [row addArrangedSubview:TCGrip(NO)];
     NSArray *hints = @[TCLabel(@"马赛克", @"Mosaic"), TCLabel(@"圈出重点", @"Highlight Area"),
         TCLabel(@"箭头", @"Arrow"), TCLabel(@"文字", @"Text"), TCLabel(@"撤销 (⌘Z)", @"Undo (⌘Z)"),
         TCLabel(@"取消截图", @"Cancel screenshot"), TCLabel(@"复制 (Return)", @"Copy (Return)")];
@@ -182,10 +193,10 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
         } else if (b.tag == TCUndo) {
             _undo = b;
             b.enabled = NO;
-        } else if (b.tag == TCCancel)
-            b.contentTintColor = NSColor.systemRedColor;
-        if (b.tag == TCCopy)
-            b.contentTintColor = NSColor.systemMintColor;
+        } else if (b.tag == TCCopy) {
+            b.contentTintColor = TCColor(BAR_NAVY);
+            b.layer.backgroundColor = TCColor(BAR_MINT).CGColor;
+        }
         [row addArrangedSubview:b];
     }
     [self positionForArea:area];

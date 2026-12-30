@@ -13,7 +13,12 @@
 @implementation TCControls
 
 // Forward the same actions used by the status menu and hotkeys.
-- (void)press:(id)sender { self.action([sender tag]); }
+- (void)press:(id)sender {
+    NSEvent *event = NSApp.currentEvent;
+    if ([sender tag] == TCDiscardRecording && event.type == NSEventTypeLeftMouseUp && event.clickCount > 1)
+        return;
+    self.action([sender tag]);
+}
 
 // Refresh hover and accessibility labels without moving the toolbar.
 - (void)refreshLanguage {
@@ -34,17 +39,16 @@
         return;
     }
     if (!self.toolbar) {
-        self.toolbar = TCBar(NSMakeSize(94, TOOLBAR_HEIGHT));
+        self.toolbar = TCBar(NSMakeSize(FLOAT_WIDTH, TOOLBAR_HEIGHT), YES);
         NSStackView *row = (NSStackView *)self.toolbar.contentView;
-        NSView *grip = TCGrip();
+        row.spacing = 3;
+        row.edgeInsets = NSEdgeInsetsMake(4, 5, 4, 5);
+        NSView *grip = TCGrip(YES);
         [grip setAccessibilityHelp:grip.accessibilityLabel];
         [grip setAccessibilityLabel:@"TiCap"];
         [row addArrangedSubview:grip];
         [row addArrangedSubview:TCButton(@"camera", TCLabel(@"截图", @"Screenshot"), self, @selector(press:), TCShot)];
         [row addArrangedSubview:TCButton(@"record.circle", TCLabel(@"录屏", @"Record"), self, @selector(press:), TCRecord)];
-        for (NSButton *b in row.arrangedSubviews)
-            if ([b isKindOfClass:NSButton.class])
-                b.contentTintColor = NSColor.systemMintColor;
         row.menu = [[NSMenu alloc] initWithTitle:@"TiCap"];
         NSMenuItem *hide = [row.menu addItemWithTitle:TCLabel(@"隐藏浮窗", @"Hide toolbar") action:@selector(press:) keyEquivalent:@""];
         hide.target = self;
@@ -69,19 +73,63 @@
     [self.timerBar orderFrontRegardless];
 }
 
+// Replace only the buttons while the recording and elapsed time keep running.
+- (void)showTimerActions:(NSButton *)sender {
+    BOOL confirming = sender.image != nil;
+    NSStackView *row = (NSStackView *)self.timerBar.contentView;
+    for (NSView *view in row.arrangedSubviews)
+        [view removeFromSuperview];
+    if (confirming) {
+        for (int i = 0; i < 2; ++i) {
+            NSString *text = i ? TCLabel(@"确认取消", @"Discard") : TCLabel(@"继续录制", @"Continue");
+            NSButton *b = [NSButton buttonWithTitle:text target:self action:i ? @selector(press:) : @selector(showTimerActions:)];
+            b.bordered = NO;
+            [b setAccessibilityLabel:text];
+            b.tag = i ? TCDiscardRecording : 0;
+            b.wantsLayer = YES;
+            b.layer.cornerRadius = 12;
+            b.attributedTitle = [[NSAttributedString alloc] initWithString:text attributes:@{
+                NSFontAttributeName:[NSFont systemFontOfSize:13],
+                NSForegroundColorAttributeName:TCColor(i ? 0xFF9892 : BAR_TEXT)}];
+            if (i)
+                b.layer.backgroundColor = TCColor(BAR_DANGER).CGColor;
+            [b.widthAnchor constraintEqualToConstant:79].active = YES;
+            [b.heightAnchor constraintEqualToConstant:28].active = YES;
+            [row addArrangedSubview:b];
+        }
+        return;
+    }
+    NSImageView *lamp = TCGrip(NO);
+    lamp.image = [NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:nil];
+    lamp.contentTintColor = TCColor(BAR_RED);
+    lamp.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:9 weight:NSFontWeightRegular];
+    lamp.wantsLayer = YES;
+    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    pulse.fromValue = @1;
+    pulse.toValue = @0.65;
+    pulse.duration = 0.8;
+    pulse.autoreverses = YES;
+    pulse.repeatCount = HUGE_VALF;
+    [lamp.layer addAnimation:pulse forKey:@"pulse"];
+    [row addArrangedSubview:lamp];
+    [row addArrangedSubview:self.elapsed];
+    NSButton *stop = TCButton(@"stop.fill", TCLabel(@"停止并保存", @"Stop and save"), self, @selector(press:), TCRecord);
+    stop.contentTintColor = TCColor(BAR_RED);
+    [row addArrangedSubview:stop];
+    [row addArrangedSubview:TCButton(@"xmark", TCLabel(@"取消录屏", @"Cancel recording"), self, @selector(showTimerActions:), 0)];
+}
+
 // Start a recording-only timer and an optional dashed outline, both excluded from capture.
 - (void)showRecording:(NSRect)area border:(BOOL)border {
-    self.timerBar = TCBar(NSMakeSize(143, 38));
+    self.timerBar = TCBar(NSMakeSize(TIMER_WIDTH, TOOLBAR_HEIGHT), YES);
     NSStackView *row = (NSStackView *)self.timerBar.contentView;
-    [row addArrangedSubview:TCGrip()];
+    row.spacing = 8;
+    row.layer.cornerRadius = TOOLBAR_HEIGHT / 2;
     self.elapsed = [NSTextField labelWithString:@"00:00:00"];
-    self.elapsed.textColor = NSColor.whiteColor;
-    self.elapsed.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightMedium];
+    self.elapsed.textColor = TCColor(BAR_TEXT);
+    self.elapsed.font = [NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightMedium];
     [self.elapsed.widthAnchor constraintEqualToConstant:70].active = YES;
-    [row addArrangedSubview:self.elapsed];
-    NSButton *stop = TCButton(@"stop.circle.fill", TCLabel(@"停止并保存", @"Stop and save"), self, @selector(press:), TCRecord);
-    stop.contentTintColor = NSColor.systemRedColor;
-    [row addArrangedSubview:stop];
+    [self showTimerActions:nil];
     self.timerBar.level = NSStatusWindowLevel + 2;
     [self showTimerOn:TCCaptureScreen(area)];
     self.start = NSProcessInfo.processInfo.systemUptime;
@@ -95,34 +143,34 @@
     if (!border)
         return;
     self.borders = [NSMutableArray array];
+    NSColor *navy = TCColor(0x17233B), *mint = TCColor(BAR_MINT);
     for (NSScreen *screen in NSScreen.screens) {
         NSRect part = NSIntersectionRect(area, screen.frame);
         if (NSIsEmptyRect(part))
             continue;
-        NSPanel *panel = TCBar(part.size);
+        NSPanel *panel = TCBar(part.size, NO);
         panel.contentView = [[NSView alloc] initWithFrame:panel.contentView.bounds];
         panel.contentView.wantsLayer = YES;
         panel.ignoresMouseEvents = YES;
         panel.hasShadow = NO;
         panel.level = NSStatusWindowLevel + 1;
         [panel setFrame:part display:NO];
-        CAShapeLayer *line = [CAShapeLayer layer];
-        line.frame = panel.contentView.bounds;
         panel.contentView.layer.masksToBounds = YES;
-        NSRect rect = NSOffsetRect(NSInsetRect(area, 1, 1), -part.origin.x, -part.origin.y);
-        line.path = [NSBezierPath bezierPathWithRect:rect].CGPath;
-        line.strokeColor = NSColor.systemMintColor.CGColor;
-        line.fillColor = nil;
-        line.lineWidth = 2;
-        line.lineDashPattern = @[@7, @5];
-        CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        pulse.fromValue = @1;
-        pulse.toValue = @0.25;
-        pulse.duration = 0.55;
-        pulse.autoreverses = YES;
-        pulse.repeatCount = HUGE_VALF;
-        [line addAnimation:pulse forKey:@"pulse"];
-        [panel.contentView.layer addSublayer:line];
+        CGFloat scale = screen.backingScaleFactor, width = 2 / scale, length = 8 / scale;
+        NSRect rect = NSOffsetRect(NSInsetRect(area, width / 2, width / 2), -part.origin.x, -part.origin.y);
+        NSBezierPath *outline = [NSBezierPath bezierPathWithRect:rect];
+        for (NSColor *color in @[navy, mint]) {
+            CAShapeLayer *line = [CAShapeLayer layer];
+            line.frame = panel.contentView.bounds;
+            line.contentsScale = scale;
+            line.path = outline.CGPath;
+            line.strokeColor = color.CGColor;
+            line.fillColor = nil;
+            line.lineWidth = width;
+            if (color == mint)
+                line.lineDashPattern = @[@(length), @(length)];
+            [panel.contentView.layer addSublayer:line];
+        }
         [panel orderFrontRegardless];
         [self.borders addObject:panel];
     }
@@ -143,8 +191,8 @@
 - (void)notice:(NSString *)text area:(NSRect)area {
     [self.toast orderOut:nil];
     NSTextField *label = [NSTextField labelWithString:text];
-    label.textColor = NSColor.whiteColor;
-    NSPanel *toast = TCBar(NSMakeSize(label.intrinsicContentSize.width + 24, 36));
+    label.textColor = TCColor(BAR_TEXT);
+    NSPanel *toast = TCBar(NSMakeSize(label.intrinsicContentSize.width + 24, 36), NO);
     [(NSStackView *)toast.contentView addArrangedSubview:label];
     toast.ignoresMouseEvents = YES;
     NSRect work = TCCaptureScreen(area).visibleFrame;
@@ -189,5 +237,7 @@
         }
     } else if (displayChanged)
         [self notice:TCLabel(@"显示器布局已更改，录屏已取消", @"Display layout changed. Recording canceled.") area:area];
+    else
+        [self notice:TCLabel(@"已取消录屏", @"Recording canceled") area:area];
 }
 @end

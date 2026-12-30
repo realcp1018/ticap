@@ -2,12 +2,14 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include "tray.h"
+#include "toolbar_style.h"
 #include "language.h"
 #include "capture/selection.h"
 
 static HWND notice;
 static HFONT noticeFont;
 static DWORD noticeStart;
+static BYTE noticeOpacity;
 
 // Paint a check mark and fade the notification without blocking input.
 static LRESULT CALLBACK noticeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -17,20 +19,24 @@ static LRESULT CALLBACK noticeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DestroyWindow(hwnd);
         } else {
             DWORD fade = min(elapsed, (DWORD)wp - elapsed);
-            SetLayeredWindowAttributes(hwnd, 0, (BYTE)(240 * min(fade, 120) / 120), LWA_ALPHA);
+            noticeOpacity = (BYTE)(240 * min(fade, 120) / 120);
+            redrawBar(hwnd);
             SetTimer(hwnd, wp, fade > 120 ? (UINT)wp - elapsed - 120 : 16, NULL);
         }
         return 0;
     }
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
-        HDC dc = BeginPaint(hwnd, &ps);
+        HDC target = BeginPaint(hwnd, &ps);
         RECT r;
         GetClientRect(hwnd, &r);
+        HDC dc = CreateCompatibleDC(target);
+        HBITMAP bitmap = CreateCompatibleBitmap(target, r.right, r.bottom);
+        SelectObject(dc, bitmap);
         int u = r.bottom / 8;
-        SetDCBrushColor(dc, RGB(36, 40, 48));
+        SetDCBrushColor(dc, barColor(BAR_NAVY));
         FillRect(dc, &r, GetStockObject(DC_BRUSH));
-        HPEN pen = CreatePen(PS_SOLID, max(2, u / 2), RGB(101, 232, 168));
+        HPEN pen = CreatePen(PS_SOLID, max(2, u / 2), barColor(BAR_MINT));
         HPEN old = SelectObject(dc, pen);
         POINT check[] = {{3*u, 4*u}, {4*u, 5*u}, {6*u, 3*u}};
         Polyline(dc, check, ARRAYSIZE(check));
@@ -40,9 +46,12 @@ static LRESULT CALLBACK noticeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         GetWindowTextW(hwnd, text, ARRAYSIZE(text));
         SelectObject(dc, noticeFont);
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(255, 255, 255));
-        r.left = 8 * u;
-        DrawTextW(dc, text, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        SetTextColor(dc, barColor(BAR_TEXT));
+        RECT label = {8 * u, 0, r.right, r.bottom};
+        DrawTextW(dc, text, -1, &label, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        compositeBar(dc, hwnd, NULL, r, r.bottom / 5.0, 0, noticeOpacity);
+        DeleteDC(dc);
+        DeleteObject(bitmap);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -82,11 +91,7 @@ void showCaptureSuccess(RECT area, const WCHAR *message, UINT duration) {
     SelectObject(dc, old);
     ReleaseDC(notice, dc);
     int u = MulDiv(5, dpi, 96), w = size.cx + 11 * u, h = 8 * u;
-    int radius = MulDiv(16, dpi, 96);
-    HRGN shape = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius, radius);
-    if (!SetWindowRgn(notice, shape, FALSE))
-        DeleteObject(shape);
-    SetLayeredWindowAttributes(notice, 0, 0, LWA_ALPHA);
+    noticeOpacity = 0;
     SetWindowPos(notice, HWND_TOPMOST, (screen.left + screen.right - w) / 2, screen.top + MulDiv(48, dpi, 96),
                  w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     noticeStart = GetTickCount();

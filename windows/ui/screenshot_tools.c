@@ -61,7 +61,7 @@ void selectScreenshotText(ShotTool tool) {
     for (int i = 0; i < ARRAYSIZE(fontSizes); ++i)
         if (abs(px(fontSizes[i]) - tool.size) < abs(px(fontSizes[fontSize]) - tool.size))
             fontSize = i;
-    InvalidateRect(options.hwnd, NULL, FALSE);
+    redrawBar(options.hwnd);
 }
 
 // Build a row in logical units. Gaps separate related groups.
@@ -125,10 +125,6 @@ static void layoutRow(Row *row) {
         SetRect(&tip.rect, px(b.left), 0, px(b.left + b.width), px(TOOLBAR_HEIGHT));
         SendMessageW(row->tips, TTM_ADDTOOLW, 0, (LPARAM)&tip);
     }
-    int r = px(TOOLBAR_CORNER);
-    HRGN region = CreateRoundRectRgn(0, 0, px(row->width) + 1, px(TOOLBAR_HEIGHT) + 1, r, r);
-    if (!SetWindowRgn(row->hwnd, region, TRUE))
-        DeleteObject(region);
 }
 
 // Keep the selected tool and its current attributes visibly highlighted.
@@ -152,20 +148,23 @@ static void drawButton(HDC dc, Button b, BOOL hover) {
         return;
     }
     BOOL selected = checked(id);
-    COLORREF ink = RGB(238, 244, 252);
+    COLORREF ink = barColor(BAR_TEXT);
     if (id == UNDO && !canUndo) {
         ink = RGB(138, 154, 174);
         hover = FALSE;
-    } else if (id == COPY_SHOT || selected)
-        ink = toolbarMint;
-    if (selected || hover) {
+    } else if (id == COPY_SHOT)
+        ink = barColor(BAR_NAVY);
+    else if (selected)
+        ink = barColor(BAR_MINT);
+    if (selected || hover || id == COPY_SHOT) {
         int radius = min(15, (b.width - 2) / 2);
-        SetDCBrushColor(dc, selected ? RGB(31, 57, 69) : RGB(73, 91, 115));
-        RoundRect(dc, x - radius, 5, x + radius, 33, 12, 12);
+        SetDCBrushColor(dc, id == COPY_SHOT ? (hover ? RGB(138, 255, 193) : barColor(BAR_MINT))
+                                            : barColor(selected ? BAR_SELECTED : BAR_HOVER));
+        RoundRect(dc, x - radius, 4, x + radius, 34, 20, 20);
     }
     SetDCBrushColor(dc, ink);
     if (id == GRIP) {
-        SetDCBrushColor(dc, RGB(164, 181, 200));
+        SetDCBrushColor(dc, RGB(160, 174, 194));
         for (int j = -6; j <= 6; j += 6)
             for (int i = -3; i <= 3; i += 6)
                 Ellipse(dc, x + i - 1, y + j - 1, x + i + 2, y + j + 2);
@@ -175,7 +174,7 @@ static void drawButton(HDC dc, Button b, BOOL hover) {
     } else if (id >= COLOR_FIRST) {
         if (selected)
             Ellipse(dc, x - 9, y - 9, x + 9, y + 9);
-        SetDCBrushColor(dc, toolbarFill);
+        SetDCBrushColor(dc, barColor(BAR_NAVY));
         Ellipse(dc, x - 7, y - 7, x + 7, y + 7);
         SetDCBrushColor(dc, palette[id - COLOR_FIRST]);
         Ellipse(dc, x - 6, y - 6, x + 6, y + 6);
@@ -226,7 +225,7 @@ static void drawButton(HDC dc, Button b, BOOL hover) {
     }
 }
 
-// Reuse the selector's toolbar frame and smooth the small icons in one blit.
+// Draw the tool icons on the same rounded surface as the selector hint.
 static void paintRow(Row *row) {
     PAINTSTRUCT ps;
     HDC target = BeginPaint(row->hwnd, &ps);
@@ -236,20 +235,12 @@ static void paintRow(Row *row) {
     SetMapMode(dc, MM_ANISOTROPIC);
     SetWindowExtEx(dc, 1, 1, NULL);
     SetViewportExtEx(dc, 4, 4, NULL);
-    drawToolbarFrame(dc, row->width);
+    fillToolbar(dc, row->width);
     for (int i = 0; i < row->count; ++i) {
         Button b = row->buttons[i];
-        if (i && b.left > row->buttons[i - 1].left + row->buttons[i - 1].width) {
-            SetDCBrushColor(dc, RGB(92, 112, 135));
-            Rectangle(dc, b.left - 4, 10, b.left - 3, 28);
-        }
         drawButton(dc, b, b.id == row->hover);
     }
-    SetMapMode(dc, MM_TEXT);
-    SetStretchBltMode(target, HALFTONE);
-    SetBrushOrgEx(target, 0, 0, NULL);
-    StretchBlt(target, 0, 0, px(row->width), px(TOOLBAR_HEIGHT), dc, 0, 0,
-               row->width * 4, TOOLBAR_HEIGHT * 4, SRCCOPY);
+    presentToolbar(row->hwnd, dc, TOOLBAR_RADIUS);
     DeleteDC(dc);
     DeleteObject(bitmap);
     EndPaint(row->hwnd, &ps);
@@ -294,17 +285,12 @@ static void placeOptions(ToolbarRect work) {
         ShowWindow(options.hwnd, SW_HIDE);
         return;
     }
-    POINT p = {(LONG)origin.x, (LONG)origin.y};
-    ScreenToClient(GetParent(mainRow.hwnd), &p);
-    SetWindowPos(options.hwnd, HWND_TOP, p.x, p.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    InvalidateRect(options.hwnd, NULL, FALSE);
+    SetWindowPos(options.hwnd, HWND_TOP, (int)origin.x, (int)origin.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
 // Keep both rows together on the same display, including during a manual drag.
 static void placeRows(ToolbarRect work, ToolbarPoint origin) {
-    POINT p = {(LONG)origin.x, (LONG)origin.y};
-    ScreenToClient(GetParent(mainRow.hwnd), &p);
-    SetWindowPos(mainRow.hwnd, HWND_TOP, p.x, p.y, px(mainRow.width), px(TOOLBAR_HEIGHT),
+    SetWindowPos(mainRow.hwnd, HWND_TOP, (int)origin.x, (int)origin.y, px(mainRow.width), px(TOOLBAR_HEIGHT),
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
     placeOptions(work);
 }
@@ -321,7 +307,7 @@ static void chooseButton(int id) {
         if (active)
             layoutRow(&options);
         placeOptions(displayWork(toolDisplay));
-        InvalidateRect(mainRow.hwnd, NULL, FALSE);
+        redrawBar(mainRow.hwnd);
     } else if (id == BOX || id == OVAL) {
         oval = id == OVAL;
     } else if (id >= COLOR_FIRST) {
@@ -332,7 +318,7 @@ static void chooseButton(int id) {
         int *attribute = active == LETTER ? &fontSize : active == MOSAIC ? &brush : &line;
         *attribute = id - SIZE_FIRST;
     }
-    InvalidateRect(options.hwnd, NULL, FALSE);
+    redrawBar(options.hwnd);
     SendMessageW(parent, WM_COMMAND, SHOT_TOOL_CHANGED, 0);
 }
 
@@ -349,6 +335,11 @@ BOOL deselectScreenshotTool(void) {
 static LRESULT CALLBACK rowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Row *row = hwnd == options.hwnd ? &options : &mainRow;
     switch (msg) {
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    case WM_SIZE:
+        redrawBar(hwnd);
+        return 0;
     case WM_NOTIFY:
         if (((NMHDR *)lp)->hwndFrom == row->tips && ((NMHDR *)lp)->code == TTN_SHOW)
             return positionToolbarTip(hwnd, row->tips, row == &mainRow ? options.hwnd : mainRow.hwnd, px(TOOLBAR_GAP));
@@ -376,7 +367,7 @@ static LRESULT CALLBACK rowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             TRACKMOUSEEVENT event = {sizeof(event), TME_LEAVE, hwnd, 0};
             TrackMouseEvent(&event);
             row->hover = hit;
-            InvalidateRect(hwnd, NULL, FALSE);
+            redrawBar(hwnd);
         }
         SetCursor(LoadCursorW(NULL, hit == GRIP ? IDC_SIZEALL : hit ? IDC_HAND : IDC_ARROW));
         if (msg == WM_LBUTTONDOWN && hit) {
@@ -404,14 +395,14 @@ static LRESULT CALLBACK rowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_MOUSELEAVE:
         row->hover = 0;
-        InvalidateRect(hwnd, NULL, FALSE);
+        redrawBar(hwnd);
         return 0;
     default:
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
 }
 
-// Remove the child windows and their owned tooltips when leaving the editor.
+// Remove the toolbar windows and their tooltips when leaving the editor.
 void closeScreenshotTools(void) {
     if (mainRow.tips)
         DestroyWindow(mainRow.tips);
@@ -428,7 +419,7 @@ void closeScreenshotTools(void) {
 void enableScreenshotUndo(BOOL enabled) {
     if (canUndo != enabled) {
         canUndo = enabled;
-        InvalidateRect(mainRow.hwnd, NULL, FALSE);
+        redrawBar(mainRow.hwnd);
     }
 }
 
@@ -453,8 +444,9 @@ BOOL showScreenshotTools(HWND parent, RECT area) {
     WNDCLASSW wc = {.lpfnWndProc = rowProc, .hInstance = GetModuleHandleW(NULL),
                     .lpszClassName = L"TiCapScreenshotTools"};
     RegisterClassW(&wc);
-    mainRow.hwnd = CreateWindowW(wc.lpszClassName, NULL, WS_CHILD, 0, 0, 0, 0, parent, NULL, wc.hInstance, NULL);
-    options.hwnd = CreateWindowW(wc.lpszClassName, NULL, WS_CHILD, 0, 0, 0, 0, parent, NULL, wc.hInstance, NULL);
+    DWORD style = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+    mainRow.hwnd = CreateWindowExW(style, wc.lpszClassName, NULL, WS_POPUP, 0, 0, 0, 0, parent, NULL, wc.hInstance, NULL);
+    options.hwnd = CreateWindowExW(style, wc.lpszClassName, NULL, WS_POPUP, 0, 0, 0, 0, parent, NULL, wc.hInstance, NULL);
     if (!mainRow.hwnd || !options.hwnd) {
         closeScreenshotTools();
         return FALSE;

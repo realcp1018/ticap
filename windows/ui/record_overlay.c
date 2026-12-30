@@ -1,6 +1,7 @@
 #include "record_overlay.h"
 #include "toolbar.h"
 #include "toolbar_style.h"
+#include "language.h"
 #include "app_messages.h"
 #include "capture/selection.h"
 
@@ -8,97 +9,137 @@ static HWND recordBar, recordEdges[4];
 static DWORD recordingStart;
 static HWND recordOwner;
 
-// Render a non-activating timer, accepting clicks only on the stop button.
+// Only the two actions intercept clicks. The clock lets clicks reach the recorded app.
+static int recordButton(RECT r, POINT point, BOOL confirming) {
+    if (!PtInRect(&r, point))
+        return 0;
+    if (confirming)
+        return point.x < r.right / 2 ? 1 : 2;
+    if (point.x < r.right - 2 * r.bottom)
+        return 0;
+    return point.x < r.right - r.bottom ? 1 : 2;
+}
+
+// Switch the timer in place so requesting confirmation never interrupts the writer.
 static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    static BOOL hot;
-    static HFONT font;
+    static int hot, pressed;
+    static BOOL confirming;
+    static HFONT clockFont, choiceFont;
     RECT r;
     GetClientRect(hwnd, &r);
-    int split = r.right - r.bottom;
+    POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
     switch (msg) {
     case WM_CREATE:
-        hot = FALSE;
-        font = CreateFontW(-48, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, FIXED_PITCH, L"Consolas");
+        confirming = FALSE;
+        hot = pressed = 0;
+        clockFont = CreateFontW(-16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, FIXED_PITCH, L"Consolas");
+        choiceFont = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
         SetTimer(hwnd, 1, 100, NULL);
         return 0;
-    case WM_NCHITTEST: {
-        POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
+    case WM_NCHITTEST:
         ScreenToClient(hwnd, &p);
-        return p.x >= split ? HTCLIENT : HTTRANSPARENT;
-    }
+        return recordButton(r, p, confirming) ? HTCLIENT : HTTRANSPARENT;
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
-    case WM_MOUSEMOVE:
-        if (!hot) {
+    case WM_MOUSEMOVE: {
+        int next = recordButton(r, p, confirming);
+        if (hot != next) {
             TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, hwnd, 0};
             TrackMouseEvent(&track);
-            hot = TRUE;
-            InvalidateRect(hwnd, NULL, FALSE);
+            hot = next;
+            redrawBar(hwnd);
         }
         return 0;
+    }
     case WM_MOUSELEAVE:
         hot = FALSE;
-        InvalidateRect(hwnd, NULL, FALSE);
+        redrawBar(hwnd);
         return 0;
+    case WM_LBUTTONDBLCLK:
+        return 0; // A double-click on the cross must not confirm the discard.
     case WM_LBUTTONDOWN:
-        if ((short)LOWORD(lp) >= split)
+        pressed = recordButton(r, p, confirming);
+        if (pressed)
             SetCapture(hwnd);
         return 0;
     case WM_LBUTTONUP:
         if (GetCapture() == hwnd) {
+            int hit = recordButton(r, p, confirming);
             ReleaseCapture();
-            POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
-            if (p.x >= split && PtInRect(&r, p))
-                SendMessageW(recordOwner, WM_COMMAND, RECORD, 0);
+            if (!hit || hit != pressed)
+                return 0;
+            if (!confirming && hit == 1)
+                return SendMessageW(recordOwner, WM_COMMAND, RECORD, 0);
+            if (confirming && hit == 2)
+                return SendMessageW(recordOwner, WM_COMMAND, DISCARD_RECORDING, 0);
+            confirming = !confirming;
+            hot = 0;
+            redrawBar(hwnd);
         }
         return 0;
     case WM_TIMER:
-        InvalidateRect(hwnd, NULL, FALSE);
+        if (!confirming)
+            redrawBar(hwnd);
         return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC target = BeginPaint(hwnd, &ps);
         HDC dc = CreateCompatibleDC(target);
-        HBITMAP bitmap = CreateCompatibleBitmap(target, 450, 108);
-        HBITMAP old = SelectObject(dc, bitmap);
-        SelectObject(dc, GetStockObject(NULL_PEN));
-        SelectObject(dc, GetStockObject(DC_BRUSH));
-        SetDCBrushColor(dc, RGB(30, 34, 42));
-        Rectangle(dc, 0, 0, 451, 109);
-        DWORD elapsed = GetTickCount() - recordingStart;
-        int phase = abs((int)(elapsed % 1600) - 800);
-        SetDCBrushColor(dc, RGB(146 + phase / 8, 43 + phase / 18, 55 + phase / 20));
-        Ellipse(dc, 36, 39, 66, 69);
-        WCHAR time[24];
-        DWORD seconds = elapsed / 1000;
-        wsprintfW(time, L"%02u:%02u:%02u", seconds / 3600, seconds / 60 % 60, seconds % 60);
-        RECT label = {74, 0, 332, 108};
-        SelectObject(dc, font);
-        SetTextColor(dc, RGB(255, 255, 255));
+        HBITMAP bitmap = CreateCompatibleBitmap(target, TIMER_WIDTH * 4, TOOLBAR_HEIGHT * 4);
+        SelectObject(dc, bitmap);
+        SetMapMode(dc, MM_ANISOTROPIC);
+        SetWindowExtEx(dc, 1, 1, NULL);
+        SetViewportExtEx(dc, 4, 4, NULL);
+        fillToolbar(dc, TIMER_WIDTH);
         SetBkMode(dc, TRANSPARENT);
-        DrawTextW(dc, time, -1, &label, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-        SetDCBrushColor(dc, RGB(79, 84, 94));
-        Rectangle(dc, 341, 27, 344, 81);
-        if (hot) {
-            SetDCBrushColor(dc, RGB(80, 46, 56));
-            Ellipse(dc, 351, 13, 433, 95);
+        SetTextColor(dc, barColor(BAR_TEXT));
+        UINT format = DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+        if (confirming) {
+            SelectObject(dc, choiceFont);
+            int mid = TIMER_WIDTH / 2;
+            if (hot == 1) {
+                SetDCBrushColor(dc, barColor(BAR_HOVER));
+                RoundRect(dc, 5, 5, mid - 1, 33, 24, 24);
+            }
+            RECT left = {5, 0, mid, TOOLBAR_HEIGHT}, right = {mid, 0, TIMER_WIDTH - 5, TOOLBAR_HEIGHT};
+            DrawTextW(dc, UI("继续录制", "Continue"), -1, &left, format);
+            SetDCBrushColor(dc, hot == 2 ? RGB(87, 44, 60) : barColor(BAR_DANGER));
+            RoundRect(dc, mid + 1, 5, TIMER_WIDTH - 5, 33, 24, 24);
+            SetTextColor(dc, RGB(255, 152, 146));
+            DrawTextW(dc, UI("确认取消", "Discard"), -1, &right, format);
+        } else {
+            DWORD elapsed = GetTickCount() - recordingStart;
+            int phase = abs((int)(elapsed % 1600) - 800);
+            SetDCBrushColor(dc, RGB(175 + phase / 10, 58 + phase / 20, 53 + phase / 20));
+            Ellipse(dc, 14, 14, 24, 24);
+            WCHAR time[24];
+            DWORD seconds = elapsed / 1000;
+            wsprintfW(time, L"%02u:%02u:%02u", seconds / 3600, seconds / 60 % 60, seconds % 60);
+            RECT label = {28, 0, TIMER_WIDTH - 2 * TOOLBAR_HEIGHT, TOOLBAR_HEIGHT};
+            SelectObject(dc, clockFont);
+            DrawTextW(dc, time, -1, &label, format);
+            int x = TIMER_WIDTH - 3 * TOOLBAR_HEIGHT / 2;
+            if (hot == 1) {
+                SetDCBrushColor(dc, barColor(BAR_DANGER));
+                Ellipse(dc, x - 14, 5, x + 14, 33);
+            }
+            SetDCBrushColor(dc, barColor(BAR_RED));
+            RoundRect(dc, x - 6, 13, x + 6, 25, 6, 6);
+            drawToolbarClose(dc, x + TOOLBAR_HEIGHT, hot == 2);
         }
-        SetDCBrushColor(dc, hot ? RGB(255, 115, 118) : RGB(255, 86, 96));
-        RoundRect(dc, 374, 36, 410, 72, 10, 10);
-        SetStretchBltMode(target, HALFTONE);
-        SetBrushOrgEx(target, 0, 0, NULL);
-        StretchBlt(target, 0, 0, r.right, r.bottom, dc, 0, 0, 450, 108, SRCCOPY);
-        SelectObject(dc, old);
-        DeleteObject(bitmap);
+        presentToolbar(hwnd, dc, TOOLBAR_HEIGHT / 2);
         DeleteDC(dc);
+        DeleteObject(bitmap);
         EndPaint(hwnd, &ps);
         return 0;
     }
     case WM_CLOSE:
         return 0;
     case WM_DESTROY:
-        DeleteObject(font);
+        DeleteObject(clockFont);
+        DeleteObject(choiceFont);
         recordBar = NULL;
         return 0;
     }
@@ -114,35 +155,29 @@ static BOOL excludeFromCapture(HWND hwnd) {
            SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
 }
 
-// Paint outlined dashes once and blink all four edges with one opacity timer.
+// Alternate opaque mint and navy so the edge stays visible on light and dark backgrounds.
 static LRESULT CALLBACK recordEdgeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCHITTEST)
         return HTTRANSPARENT;
-    if (msg == WM_TIMER) {
-        BYTE alpha = ((GetTickCount() - recordingStart) / 500) % 2 ? 72 : 255;
-        for (int i = 0; i < ARRAYSIZE(recordEdges); ++i)
-            if (recordEdges[i])
-                SetLayeredWindowAttributes(recordEdges[i], 0, alpha, LWA_COLORKEY | LWA_ALPHA);
-        return 0;
-    }
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
         RECT r;
         GetClientRect(hwnd, &r);
-        FillRect(dc, &r, GetStockObject(BLACK_BRUSH));
-        SetDCBrushColor(dc, toolbarMint);
-        for (int i = 0; i < max(r.right, r.bottom); i += 18) {
+        SetDCBrushColor(dc, RGB(23, 35, 59));
+        FillRect(dc, &r, GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc, barColor(BAR_MINT));
+        const int length = 8;
+        for (int i = 0; i < max(r.right, r.bottom); i += 2 * length) {
             RECT dash = r;
             if (r.right > r.bottom) {
                 dash.left = i;
-                dash.right = i + 12;
+                dash.right = i + length;
             } else {
                 dash.top = i;
-                dash.bottom = i + 12;
+                dash.bottom = i + length;
             }
             FillRect(dc, &dash, GetStockObject(DC_BRUSH));
-            FrameRect(dc, &dash, GetStockObject(DKGRAY_BRUSH));
         }
         EndPaint(hwnd, &ps);
         return 0;
@@ -164,7 +199,7 @@ static LONG visibleBorderArea(HDSA displays, RECT edge) {
 
 // Keep the strips outside the recording, moving offscreen edges inside only when excluded.
 void showRecordBorder(RECT r, HDSA displays) {
-    const int t = 4;
+    const int t = 2;
     RECT edges[] = {
         {r.left - t, r.top - t, r.right + t, r.top},
         {r.left - t, r.bottom, r.right + t, r.bottom + t},
@@ -181,7 +216,7 @@ void showRecordBorder(RECT r, HDSA displays) {
         if (!hwnd)
             continue;
         recordEdges[i] = hwnd;
-        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_COLORKEY | LWA_ALPHA);
+        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
         RECT outside = edge;
         if (i < 2) {
             outside.left = r.left;
@@ -194,8 +229,6 @@ void showRecordBorder(RECT r, HDSA displays) {
         SetWindowPos(hwnd, HWND_TOPMOST, edge.left, edge.top, edge.right - edge.left, edge.bottom - edge.top,
                      SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
-    if (recordEdges[0])
-        SetTimer(recordEdges[0], 1, 500, NULL);
 }
 
 // If no floating stop button is available, the tray offers one.
@@ -217,19 +250,25 @@ void showRecordBar(HWND owner, RECT area, HANDLE stop, DWORD start) {
     if (!GetMonitorInfoW(captureMonitor(area), &info))
         return;
     RECT screen = info.rcMonitor;
-    WNDCLASSW wc = {.lpfnWndProc = recordBarProc, .hInstance = GetModuleHandleW(NULL),
+    WNDCLASSW wc = {.style = CS_DBLCLKS, .lpfnWndProc = recordBarProc, .hInstance = GetModuleHandleW(NULL),
                     .hCursor = LoadCursorW(NULL, IDC_HAND), .lpszClassName = L"TiCapRecordBar"};
     RegisterClassW(&wc);
-    recordBar = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-        wc.lpszClassName, L"TiCap", WS_POPUP, screen.left, screen.top, 1, 1, NULL, NULL, wc.hInstance, NULL);
+    LONG style = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    recordBar = CreateWindowExW(style, wc.lpszClassName, L"TiCap", WS_POPUP, screen.left, screen.top,
+                                1, 1, NULL, NULL, wc.hInstance, NULL);
     if (!recordBar)
         return;
     UINT (WINAPI *windowDpi)(HWND) = (UINT (WINAPI *)(HWND))GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
     int scale = windowDpi ? (int)windowDpi(recordBar) : toolbarDpi();
-    int w = MulDiv(150, scale, 96), h = MulDiv(36, scale, 96), gap = MulDiv(16, scale, 96);
+    int w = MulDiv(TIMER_WIDTH, scale, 96), h = MulDiv(TOOLBAR_HEIGHT, scale, 96), gap = MulDiv(16, scale, 96);
     int x = (screen.left + screen.right - w) / 2, y = screen.top + gap;
-    SetLayeredWindowAttributes(recordBar, 0, 245, LWA_ALPHA);
-    if (!excludeFromCapture(recordBar)) {
+    // Apply display affinity before switching to a per-pixel layered surface.
+    BOOL excluded = excludeFromCapture(recordBar);
+    if (!SetWindowLongW(recordBar, GWL_EXSTYLE, style | WS_EX_LAYERED)) {
+        DestroyWindow(recordBar);
+        return;
+    }
+    if (!excluded) {
         RECT bar = {x, y, x + w, y + h}, overlap;
         if (IntersectRect(&overlap, &bar, &area)) {
             y = area.bottom + gap;
@@ -239,10 +278,8 @@ void showRecordBar(HWND owner, RECT area, HANDLE stop, DWORD start) {
             }
         }
     }
-    HRGN shape = CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h);
-    if (!SetWindowRgn(recordBar, shape, FALSE))
-        DeleteObject(shape);
     SetWindowPos(recordBar, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    redrawBar(recordBar);
 }
 
 // Remove the timer bar and border on a stop request or a recorder failure.

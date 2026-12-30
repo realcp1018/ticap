@@ -11,7 +11,7 @@
 static Recording job;
 static HANDLE recordingWorker;
 static HDSA recordDisplays;
-static BOOL displayChanged;
+static BOOL displayChanged, discard;
 static DWORD recordingStart;
 static BOOL showAfterRecording, quitAfterRecording, regionRecording;
 
@@ -48,6 +48,7 @@ static void startRecording(HWND hwnd, RECT area, BOOL restore) {
     lstrcpyW(job.path, recordingFolder());
     showAfterRecording = restore;
     displayChanged = FALSE;
+    discard = job.fileCreated = FALSE;
     recordingStart = GetTickCount();
     job.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
     recordDisplays = DSA_Create(sizeof(MONITORINFOEXW), 2);
@@ -85,7 +86,14 @@ static void recordingDone(HWND hwnd, HRESULT result) {
     CloseHandle(job.stop);
     job.stop = NULL;
     updateTray(FALSE);
-    showRecordingResult(hwnd, job.area, job.path, result, displayChanged, copyVideoEnabled());
+    if (discard) {
+        if (job.fileCreated && !DeleteFileW(job.path) && GetLastError() != ERROR_FILE_NOT_FOUND)
+            MessageBoxW(hwnd, UI("录屏已取消，但无法删除本次录屏文件。", "Recording canceled, but the video file could not be deleted."),
+                        L"TiCap", MB_ICONWARNING);
+        else
+            showCaptureSuccess(job.area, UI("已取消录屏", "Recording canceled"), 1500);
+    } else
+        showRecordingResult(hwnd, job.area, job.path, result, displayChanged, copyVideoEnabled());
     if (quitAfterRecording)
         DestroyWindow(hwnd);
     else if (showAfterRecording)
@@ -132,9 +140,12 @@ void checkRecordingDisplays(HWND hwnd) {
 }
 
 // Request asynchronous finalization before restoring the toolbar or exiting.
-void stopRecording(BOOL quit) {
-    if (quit)
+void stopRecording(UINT command) {
+    if (command == QUIT)
         quitAfterRecording = TRUE;
+    if (!job.stop || WaitForSingleObject(job.stop, 0) != WAIT_TIMEOUT)
+        return;
+    discard = command == DISCARD_RECORDING;
     SetEvent(job.stop);
     hideRecordingControls();
 }

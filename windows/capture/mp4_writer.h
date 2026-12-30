@@ -10,6 +10,7 @@ typedef struct {
     HWND toolbar;
     HANDLE stop;
     RECT area;
+    BOOL fileCreated;
     WCHAR path[MAX_PATH];
 } Recording;
 

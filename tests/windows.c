@@ -40,6 +40,27 @@ static void testSelection(void) {
     CHECK(limitCrop.right == screen.right && limitCrop.bottom == screen.bottom);
 }
 
+// Check that the hint has transparent corners, a blended arc and an even one-pixel rim.
+static void testToolbarFrame(void) {
+    HDC screen = GetDC(NULL);
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP image = CreateCompatibleBitmap(screen, 1200, TOOLBAR_HEIGHT);
+    ReleaseDC(NULL, screen);
+    CHECK(image && SelectObject(dc, image));
+    PatBlt(dc, 0, 0, 1200, TOOLBAR_HEIGHT, BLACKNESS);
+    drawSelectionHint(dc, 600, 0, 96);
+    int left = hintBounds.left, bottom = hintBounds.bottom - 1;
+    COLORREF mint = barColor(BAR_MINT);
+    CHECK(GetPixel(dc, left, 0) == RGB(0, 0, 0));
+    COLORREF arc = GetPixel(dc, left + TOOLBAR_RADIUS - 4, 0);
+    CHECK(GetGValue(arc) > 0 && GetGValue(arc) < GetGValue(mint));
+    CHECK(arc == GetPixel(dc, hintBounds.right - TOOLBAR_RADIUS + 3, bottom));
+    CHECK(GetPixel(dc, 600, 0) == mint && GetPixel(dc, 600, bottom) == mint);
+    CHECK(GetPixel(dc, 600, 1) == barColor(BAR_NAVY));
+    DeleteDC(dc);
+    DeleteObject(image);
+}
+
 // Cover both row orders, a negative monitor origin, scaled spacing and all fallbacks.
 static void testTooltip(void) {
     RECT work = {-1600, -300, 0, 800}, row = {-400, 100, -180, 138};
@@ -361,7 +382,10 @@ int main(int argc, char **argv) {
         testText();
     }
     else if (!strcmp(argv[1], "recording_stop")) testRecordingStop();
-    else if (!strcmp(argv[1], "tooltip")) testTooltip();
+    else if (!strcmp(argv[1], "tooltip")) {
+        testTooltip();
+        testToolbarFrame();
+    }
     else if (!strcmp(argv[1], "recording_cleanup")) testRecordingCleanup();
     else if (!strcmp(argv[1], "screenshot_leak")) testLeaks(FALSE);
     else if (!strcmp(argv[1], "recording_leak")) testLeaks(TRUE);

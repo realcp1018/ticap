@@ -12,6 +12,7 @@
 void testEditor(int command);
 DWORD useEnglish = 1;
 HWND recordingWindow;
+static BOOL discard;
 static WCHAR folder[MAX_PATH];
 
 // Keep test recordings out of the user's video folder.
@@ -46,7 +47,7 @@ void showRecordingResult(HWND hwnd, RECT area, const WCHAR *path, HRESULT result
     (void)area;
     if (result != S_OK)
         fprintf(stderr, "Recording failed: 0x%08lx\n", (DWORD)result);
-    CHECK(result == S_OK && !changed && !copy);
+    CHECK(!discard && result == S_OK && !changed && !copy);
     WIN32_FILE_ATTRIBUTE_DATA data;
     CHECK(GetFileAttributesExW(path, GetFileExInfoStandard, &data) && data.nFileSizeLow);
     CHECK(DeleteFileW(path));
@@ -63,7 +64,9 @@ static void recordOnce(HWND owner) {
         MSG msg;
         CHECK(GetMessageW(&msg, owner, 0, 0) > 0);
         if (msg.message == WM_COMMAND && msg.wParam == RECORD) {
-            stopRecording(FALSE);
+            stopRecording(discard ? DISCARD_RECORDING : RECORD);
+            if (discard)
+                stopRecording(RECORD);
             stopped = TRUE;
         } else if (msg.message == RECORD_READY || msg.message == RECORD_DONE) {
             handleRecordingMessage(owner, msg.message, msg.wParam, msg.lParam);
@@ -122,9 +125,10 @@ void testLeaks(BOOL recording) {
            rounds, warmup, handleLimit, memoryLimit / (1024 * 1024));
     Resources baseline = {0};
     for (int i = 1; i <= warmup + rounds; ++i) {
-        if (recording)
+        if (recording) {
+            discard = i == 1;
             recordOnce(recordingWindow);
-        else
+        } else
             testEditor(i % 2 ? SHOT_COPY : SHOT_CANCEL);
         int round = i - warmup;
         if (round < 0 || round % batch)

@@ -3,6 +3,13 @@
 
 enum { TOOLBAR_HEIGHT = 38, TOOLBAR_GAP = 6, TOOLBAR_INSET = 16 };
 enum { HINT_PADDING = 16, HINT_CLOSE_WIDTH = 42 };
+enum { TOOLBAR_RADIUS = 16, FLOAT_WIDTH = 100, TIMER_WIDTH = 180 };
+// Shared sRGB colors in 0xRRGGBB order.
+enum {
+    BAR_NAVY = 0x162036, BAR_TEXT = 0xF5F6F8,
+    BAR_MINT = 0x62F8A9, BAR_RED = 0xFF625D, BAR_MUTED = 0xBCC5D5,
+    BAR_HOVER = 0x2E394D, BAR_SELECTED = 0x23424A, BAR_DANGER = 0x372A3E
+};
 
 // All edges use screen coordinates with Y increasing downwards.
 typedef struct { double left, top, right, bottom; } ToolbarRect;

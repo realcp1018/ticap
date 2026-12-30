@@ -4,6 +4,19 @@ project(TiCap VERSION 1.0.0 LANGUAGES C CXX)
 option(BUILD_TESTING "Build TiCap regression tests" OFF)
 
 if(WIN32)
+    if(CMAKE_GENERATOR MATCHES "^Ninja" AND CMAKE_C_COMPILER_ID STREQUAL "MSVC")
+        # CMake can misread UTF-8 /showIncludes output as ANSI. Match the first
+        # include line in UTF-8, keeping CMake's prefix for other encodings.
+        set(probe "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ticap_includes")
+        file(WRITE "${probe}.c" "#include <stddef.h>\n")
+        execute_process(COMMAND "${CMAKE_C_COMPILER}" /nologo /showIncludes /Zs "${probe}.c"
+                        OUTPUT_FILE "${probe}.log")
+        file(STRINGS "${probe}.log" includes ENCODING UTF-8 LIMIT_COUNT 2)
+        if(includes MATCHES "(^|;)([^;]+: +)[A-Za-z]:[/\\\\]")
+            set(CMAKE_CL_SHOWINCLUDES_PREFIX "${CMAKE_MATCH_2}")
+        endif()
+    endif()
+
     add_executable(ticap WIN32
         windows/main.c
         windows/capture/selection.c

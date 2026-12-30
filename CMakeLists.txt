@@ -1,7 +1,14 @@
 cmake_minimum_required(VERSION 3.20)
 project(TiCap VERSION 1.0.0 LANGUAGES C CXX)
 
+option(TICAP_DEV_BUILD "Use the local build timestamp as the application version" ON)
 option(BUILD_TESTING "Build TiCap regression tests" OFF)
+
+if(TICAP_DEV_BUILD)
+    set(TICAP_RELEASE_VERSION "")
+else()
+    set(TICAP_RELEASE_VERSION "${PROJECT_VERSION}")
+endif()
 
 if(WIN32)
     if(CMAKE_GENERATOR MATCHES "^Ninja" AND CMAKE_C_COMPILER_ID STREQUAL "MSVC")
@@ -38,7 +45,7 @@ if(WIN32)
     target_compile_features(ticap PRIVATE c_std_17 cxx_std_17)
     target_compile_definitions(ticap PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
     add_custom_target(ticap_version
-        COMMAND "${CMAKE_COMMAND}" "-DRELEASE_VERSION=${PROJECT_VERSION}"
+        COMMAND "${CMAKE_COMMAND}" "-DRELEASE_VERSION=${TICAP_RELEASE_VERSION}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.cmake"
         BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/ticap_version.h"
         VERBATIM)

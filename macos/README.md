@@ -3,9 +3,11 @@
 This preview targets macOS 14 or later. Use Xcode 15.3 or newer, CMake 3.20+ and Ninja. From the repository root, build a universal app for Apple silicon and Intel.
 
 ```sh
-cmake --preset release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
-cmake --build --preset release
+cmake --preset dev -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+cmake --build --preset dev
 ```
+
+The `dev` preset uses the local build timestamp as the app version. Use `release` in both commands to build with the project version.
 
 Move `bin/TiCap.app` to Applications before opening it. The build uses a local ad hoc signature. Allow screen recording in System Settings when prompted and reopen TiCap.
 
@@ -24,7 +26,7 @@ Selection uses global AppKit points. Only the recorder converts to display-local
 
 ## Checks on a Mac
 
-CI adds `-DBUILD_TESTING=ON` to the configure command and runs `ctest --test-dir bin/build --output-on-failure --no-tests=error` after building. The tests use synthetic images and start no screen streams.
+CI uses the `release` preset with `-DBUILD_TESTING=ON` and runs `ctest --test-dir bin/build --output-on-failure --no-tests=error` after building. The tests use synthetic images and start no screen streams.
 
 - Test dragging across displays at different scales, Return and Option+Return.
 - Check text input, undo, clipboard output and the two stages of Escape.

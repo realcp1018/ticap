@@ -26,7 +26,7 @@ target_link_libraries(ticap PRIVATE objc
     "-framework ServiceManagement" "-framework QuartzCore")
 # Stamp and sign after all resources are in place, including on incremental builds.
 add_custom_target(ticap_bundle ALL
-    COMMAND "${CMAKE_COMMAND}" "-DRELEASE_VERSION=${PROJECT_VERSION}"
+    COMMAND "${CMAKE_COMMAND}" "-DRELEASE_VERSION=${TICAP_RELEASE_VERSION}"
             "-DPLIST=$<TARGET_BUNDLE_DIR:ticap>/Contents/Info.plist"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/Bundle.cmake"
     DEPENDS ticap

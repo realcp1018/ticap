@@ -2,16 +2,24 @@
   "version": 2,
   "configurePresets": [
     {
+      "name": "dev",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/bin/build-dev",
+      "cacheVariables": { "TICAP_DEV_BUILD": "ON" }
+    },
+    {
       "name": "release",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/bin/build",
       "cacheVariables": {
+        "TICAP_DEV_BUILD": "OFF",
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_RUNTIME_OUTPUT_DIRECTORY": "${sourceDir}/bin"
       }
     }
   ],
   "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" },
     { "name": "release", "configurePreset": "release" }
   ]
 }

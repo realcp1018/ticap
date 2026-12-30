@@ -35,7 +35,7 @@ During a drag, `invalidateDrag` marks the strips swept by the moving edges, incl
 
 To run the CI tests, configure with `cmake --preset release -DBUILD_TESTING=ON`, build the release preset, then run `ctest --test-dir bin/build --output-on-failure --no-tests=error`. The tests use synthetic images and temporary files.
 
-1. From a Visual Studio Developer PowerShell at the repository root, run `cmake --preset release`, then `cmake --build --preset release`. The distributable is `bin/ticap.exe`.
+1. From a Visual Studio Developer PowerShell at the repository root, run `cmake --preset dev`, then `cmake --build --preset dev`. The `dev` preset uses the local build timestamp as the version. The `release` preset uses the project version. Both write `bin/ticap.exe`.
 2. Add new source files to [CMakeLists.txt](../CMakeLists.txt). For consumers of the generated `ticap_version.h`, also update `OBJECT_DEPENDS`. Run an incremental build and compare versions in the EXE, tray menu, Settings, and update dialog.
 3. For selection changes, test both capture modes. Grow and shrink a selection, cross the drag origin, and try both directions on offset monitors. Check for flicker and stale borders, retry a region that is too small, and verify single-display and all-display shortcuts.
 4. For recording and installation changes, check cancellation before the first frame, exclusion of the recording border, hotkey conflicts, and preference retention across updates.

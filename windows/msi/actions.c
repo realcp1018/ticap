@@ -31,8 +31,12 @@ __declspec(dllexport) UINT __stdcall CheckInstall(MSIHANDLE session) {
     if (!findInstallation(path, &current))
         return ERROR_SUCCESS;
     loadLanguage();
-    return cancelSetup(session, UI("已通过 EXE 安装 TiCap。请使用 EXE 更新。如需改用 MSI，请先卸载当前版本。",
-                                   "TiCap is installed via EXE. Use the EXE to update, or uninstall TiCap before switching to MSI."));
+    const WCHAR *message = UI("TiCap 已通过 EXE 安装。要更新到新版本，请继续使用 EXE 安装包。\r\n如需改用 MSI 安装，请先卸载当前版本。",
+                              "TiCap was installed using the EXE. To update it, run the latest EXE.\r\nTo switch to MSI, uninstall the current version first.");
+    if (MsiEvaluateConditionW(session, L"UILevel = 5") != MSICONDITION_TRUE)
+        return cancelSetup(session, message);
+    MessageBoxW(NULL, message, L"TiCap", MB_ICONINFORMATION);
+    return ERROR_INSTALL_USEREXIT;
 }
 
 // Close the registered MSI copy before Windows Installer checks for locked files.

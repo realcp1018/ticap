@@ -180,26 +180,36 @@ void refreshToolbarTips(HWND hwnd) {
     layoutTips(hwnd);
 }
 
+// Use the primary display's scale and work area for both first launch and reset.
+static POINT defaultToolbarPosition(void) {
+    HDC screen = GetDC(NULL);
+    dpi = GetDeviceCaps(screen, LOGPIXELSX);
+    ReleaseDC(NULL, screen);
+    RECT area;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    return (POINT){area.right - px(WIDTH + 24), (area.top + area.bottom - px(HEIGHT)) / 2};
+}
+
+// Forget the drag position so future launches follow the primary display again.
+void resetToolbarPosition(HWND hwnd) {
+    POINT p = defaultToolbarPosition();
+    placeToolbar(hwnd, MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY), p.x, p.y);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, settingsKey, L"ToolbarPosition");
+}
+
 // Restore the toolbar position before making the window visible.
 HWND createToolbar(HINSTANCE instance, WNDPROC proc) {
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
     UINT (WINAPI *windowDpi)(HWND) = (UINT (WINAPI *)(HWND))GetProcAddress(user32, "GetDpiForWindow");
-    HDC screen = GetDC(NULL);
-    dpi = GetDeviceCaps(screen, LOGPIXELSX);
-    ReleaseDC(NULL, screen);
     WNDCLASSW wc = { .lpfnWndProc = proc, .hInstance = instance, .lpszClassName = L"TiCap",
                      .hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_TICAP)) };
     if (!RegisterClassW(&wc))
         return NULL;
-    RECT area;
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
-    POINT position;
-    DWORD positionSize = sizeof(position);
+    POINT position = defaultToolbarPosition(), saved;
+    DWORD positionSize = sizeof(saved);
     if (RegGetValueW(HKEY_CURRENT_USER, settingsKey, L"ToolbarPosition", RRF_RT_REG_BINARY,
-                     NULL, &position, &positionSize) != ERROR_SUCCESS || positionSize != sizeof(position)) {
-        position.x = area.right - px(WIDTH + 24);
-        position.y = (area.top + area.bottom - px(HEIGHT)) / 2;
-    }
+                     NULL, &saved, &positionSize) == ERROR_SUCCESS && positionSize == sizeof(saved))
+        position = saved;
     HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
         wc.lpszClassName, L"TiCap", WS_POPUP, position.x, position.y, px(WIDTH), px(HEIGHT),
         NULL, NULL, instance, NULL);

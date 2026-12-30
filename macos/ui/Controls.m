@@ -30,6 +30,15 @@
             [view setAccessibilityHelp:TCLabel(@"移动工具栏", @"Move toolbar")];
     }
     [row.menu itemAtIndex:0].title = TCLabel(@"隐藏浮窗", @"Hide toolbar");
+    [row.menu itemAtIndex:1].title = TCLabel(@"恢复默认位置", @"Restore default position");
+}
+
+// Reuse the initial position and save it only when requested from the menu.
+- (void)resetToolbarPosition:(id)sender {
+    NSRect work = NSScreen.mainScreen.visibleFrame;
+    [self.toolbar setFrameOrigin:NSMakePoint(NSMaxX(work) - 115, NSMidY(work))];
+    if (sender)
+        [self.toolbar saveFrameUsingName:@"TiCapToolbar"];
 }
 
 // Keep the toolbar visible on a valid screen after a display disconnects.
@@ -53,8 +62,10 @@
         NSMenuItem *hide = [row.menu addItemWithTitle:TCLabel(@"隐藏浮窗", @"Hide toolbar") action:@selector(press:) keyEquivalent:@""];
         hide.target = self;
         hide.tag = TCToggle;
-        NSRect work = NSScreen.mainScreen.visibleFrame;
-        [self.toolbar setFrameOrigin:NSMakePoint(NSMaxX(work) - 115, NSMidY(work))];
+        NSMenuItem *reset = [row.menu addItemWithTitle:TCLabel(@"恢复默认位置", @"Restore default position")
+                                                action:@selector(resetToolbarPosition:) keyEquivalent:@""];
+        reset.target = self;
+        [self resetToolbarPosition:nil];
         [self.toolbar setFrameAutosaveName:@"TiCapToolbar"];
     }
     [self.toolbar setFrame:[self.toolbar constrainFrameRect:self.toolbar.frame toScreen:self.toolbar.screen ?: NSScreen.mainScreen] display:YES];

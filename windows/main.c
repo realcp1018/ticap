@@ -69,6 +69,8 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             selectDesktop(hwnd, LOWORD(wp) == RECORD_FULL, TRUE);
         else if (LOWORD(wp) == TOGGLE)
             ShowWindow(hwnd, IsWindowVisible(hwnd) ? SW_HIDE : SW_SHOWNOACTIVATE);
+        else if (LOWORD(wp) == RESET_POSITION)
+            resetToolbarPosition(hwnd);
         else if (LOWORD(wp) == USE_CHINESE || LOWORD(wp) == USE_ENGLISH) {
             DWORD next = LOWORD(wp) == USE_ENGLISH;
             if (RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey, L"English", REG_DWORD,

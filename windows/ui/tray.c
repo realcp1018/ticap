@@ -118,7 +118,9 @@ void showMenu(HWND hwnd, BOOL fromTray, BOOL active) {
         AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
     }
     AppendMenuW(popup, MF_STRING | disabled, TOGGLE, IsWindowVisible(hwnd) ? UI("隐藏浮窗", "Hide toolbar") : UI("显示浮窗", "Show toolbar"));
-    if (fromTray) {
+    if (!fromTray)
+        AppendMenuW(popup, MF_STRING | disabled, RESET_POSITION, UI("恢复默认位置", "Restore default position"));
+    else {
         HMENU language = CreatePopupMenu();
         AppendMenuW(language, MF_STRING, USE_CHINESE, L"简体中文");
         AppendMenuW(language, MF_STRING, USE_ENGLISH, L"English");

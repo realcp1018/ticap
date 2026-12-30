@@ -67,3 +67,13 @@ jobs:
           plutil -lint bin/TiCap.app/Contents/Info.plist
           lipo bin/TiCap.app/Contents/MacOS/TiCap -verify_arch arm64 x86_64
           codesign --verify --strict bin/TiCap.app
+
+      - name: Package TiCap.app
+        run: ditto -c -k --sequesterRsrc --keepParent bin/TiCap.app bin/TiCap.app.zip
+
+      - name: Upload TiCap.app
+        uses: actions/upload-artifact@v7
+        with:
+          path: bin/TiCap.app.zip
+          archive: false
+          if-no-files-found: error

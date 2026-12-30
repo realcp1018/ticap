@@ -6,6 +6,7 @@
 #include "capture/selection.h"
 
 static HWND recordBar, recordEdges[4];
+static BYTE borderAlpha;
 static DWORD recordingStart;
 static HWND recordOwner;
 
@@ -155,10 +156,17 @@ static BOOL excludeFromCapture(HWND hwnd) {
            SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
 }
 
-// Alternate opaque mint and navy so the edge stays visible on light and dark backgrounds.
+// Blink all four strips together without repainting the two-color dashes.
 static LRESULT CALLBACK recordEdgeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCHITTEST)
         return HTTRANSPARENT;
+    if (msg == WM_TIMER) {
+        borderAlpha = borderAlpha == 255 ? 255 * BORDER_DIM_PERCENT / 100 : 255;
+        for (int i = 0; i < ARRAYSIZE(recordEdges); ++i)
+            if (recordEdges[i])
+                SetLayeredWindowAttributes(recordEdges[i], 0, borderAlpha, LWA_ALPHA);
+        return 0;
+    }
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
@@ -209,6 +217,7 @@ void showRecordBorder(RECT r, HDSA displays) {
     WNDCLASSW wc = {.lpfnWndProc = recordEdgeProc, .hInstance = GetModuleHandleW(NULL),
                     .lpszClassName = L"TiCapRecordEdge"};
     RegisterClassW(&wc);
+    borderAlpha = 255;
     for (int i = 0; i < ARRAYSIZE(edges); ++i) {
         RECT edge = edges[i];
         HWND hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
@@ -216,7 +225,7 @@ void showRecordBorder(RECT r, HDSA displays) {
         if (!hwnd)
             continue;
         recordEdges[i] = hwnd;
-        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+        SetLayeredWindowAttributes(hwnd, 0, borderAlpha, LWA_ALPHA);
         RECT outside = edge;
         if (i < 2) {
             outside.left = r.left;
@@ -229,6 +238,8 @@ void showRecordBorder(RECT r, HDSA displays) {
         SetWindowPos(hwnd, HWND_TOPMOST, edge.left, edge.top, edge.right - edge.left, edge.bottom - edge.top,
                      SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
+    if (recordEdges[0])
+        SetTimer(recordEdges[0], 1, BORDER_BLINK_MS, NULL);
 }
 
 // If no floating stop button is available, the tray offers one.

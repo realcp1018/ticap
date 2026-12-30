@@ -144,6 +144,13 @@
         return;
     self.borders = [NSMutableArray array];
     NSColor *navy = TCColor(0x17233B), *mint = TCColor(BAR_MINT);
+    CAKeyframeAnimation *blink = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+    blink.calculationMode = kCAAnimationDiscrete;
+    blink.values = @[@1, @(BORDER_DIM_PERCENT / 100.0)];
+    blink.keyTimes = @[@0, @0.5, @1];
+    blink.duration = 2 * BORDER_BLINK_MS / 1000.0;
+    blink.repeatCount = HUGE_VALF;
+    blink.beginTime = CACurrentMediaTime();
     for (NSScreen *screen in NSScreen.screens) {
         NSRect part = NSIntersectionRect(area, screen.frame);
         if (NSIsEmptyRect(part))
@@ -171,6 +178,8 @@
                 line.lineDashPattern = @[@(length), @(length)];
             [panel.contentView.layer addSublayer:line];
         }
+        panel.contentView.layer.allowsGroupOpacity = YES;
+        [panel.contentView.layer addAnimation:blink forKey:@"blink"];
         [panel orderFrontRegardless];
         [self.borders addObject:panel];
     }

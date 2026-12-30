@@ -193,9 +193,6 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
         } else if (b.tag == TCUndo) {
             _undo = b;
             b.enabled = NO;
-        } else if (b.tag == TCCopy) {
-            b.contentTintColor = TCColor(BAR_NAVY);
-            b.layer.backgroundColor = TCColor(BAR_MINT).CGColor;
         }
         [row addArrangedSubview:b];
     }

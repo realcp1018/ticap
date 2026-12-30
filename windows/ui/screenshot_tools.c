@@ -152,14 +152,11 @@ static void drawButton(HDC dc, Button b, BOOL hover) {
     if (id == UNDO && !canUndo) {
         ink = RGB(138, 154, 174);
         hover = FALSE;
-    } else if (id == COPY_SHOT)
-        ink = barColor(BAR_NAVY);
-    else if (selected)
+    } else if (selected)
         ink = barColor(BAR_MINT);
-    if (selected || hover || id == COPY_SHOT) {
+    if (selected || hover) {
         int radius = min(15, (b.width - 2) / 2);
-        SetDCBrushColor(dc, id == COPY_SHOT ? (hover ? RGB(138, 255, 193) : barColor(BAR_MINT))
-                                            : barColor(selected ? BAR_SELECTED : BAR_HOVER));
+        SetDCBrushColor(dc, barColor(selected ? BAR_SELECTED : BAR_HOVER));
         RoundRect(dc, x - radius, 4, x + radius, 34, 20, 20);
     }
     SetDCBrushColor(dc, ink);

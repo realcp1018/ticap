@@ -15,17 +15,26 @@ TiCap copies each screenshot or recording by default. **Switch back to your chat
 
 ## Getting started
 
-Double-click `ticap.exe` to open the floating toolbar. Installation is optional.
+Download either Windows x64 package from [Releases](https://github.com/realcp1018/ticap/releases).
+
+| Installation method | Getting started |
+| --- | --- |
+| **EXE** | Double-click `ticap.exe`. Choose **Install** to set up TiCap or **Not now** to use it without installing it. |
+| **MSI** | Double-click `ticap-x64.msi`. Choose whether to create a desktop shortcut, launch at sign-in, and open TiCap after installation. Click **Install**. You can find TiCap by searching the Start menu. |
+
+**Not now** applies only to the current session. While TiCap is running, double-clicking `ticap.exe` again just brings back the toolbar. If you quit TiCap from the system tray, the installation prompt returns the next time you open `ticap.exe`. To install TiCap right away, right-click the tray icon and choose **Settings → Install TiCap…**.
 
 <p align="center">
-  <img src="docs/images/toolbar.png" alt="TiCap toolbar with the screenshot button on the left and the record button on the right" width="99">
+  <img src="docs/images/toolbar.png" alt="TiCap toolbar with a draggable cat, a camera button and a record button" width="100">
 </p>
 
-- **Take a screenshot** by clicking the camera and dragging to select an area. You can circle a detail, draw an arrow, add a note, or pixelate text. Click the check mark to copy the image.
-- **Record your screen** by clicking the round button on the right and dragging to select an area. Release the mouse to start. Click the red square next to the timer to stop and save.
+Drag the cat to move the toolbar. Right-click the toolbar to hide it or choose **Restore default position**.
+
+- **Take a screenshot** by clicking the camera and dragging to select an area. Drag the green handles to resize the selection. You can circle a detail, draw an arrow, add a note, or pixelate text. Click the check mark to copy the image.
+- **Record your screen** by clicking the round button on the right and dragging to select an area. Release the mouse to start. A blinking dashed border marks the recording area. Click the red square next to the timer to stop and save.
 - **Cancel a recording** by clicking × on the timer. Recording continues while you decide. Choose **Continue** to return to the timer or **Discard** to delete this recording and leave the clipboard unchanged.
 
-![A dashed border marks the recording area, with the timer and stop button above it](docs/images/recording.png)
+![A dashed border marks the recording area. Above it, a red stop button and a cancel button (×) sit beside the timer.](docs/images/recording.png)
 
 TiCap saves recordings as MP4 files in `Videos\TiCap` by default. To change the folder or keyboard shortcuts, right-click the TiCap icon in the system tray and choose **Settings**.
 
@@ -53,4 +62,6 @@ TiCap saves recordings as MP4 files in `Videos\TiCap` by default. To change the 
 
 ## Updates
 
-When a new version is available, download `ticap.exe` from [Releases](https://github.com/realcp1018/ticap/releases). If you have TiCap installed, open the new file and confirm the update. TiCap keeps your settings.
+**EXE** users can download `ticap.exe` from [Releases](https://github.com/realcp1018/ticap/releases). If you have TiCap installed, open the new file and confirm the update. TiCap keeps your settings.
+
+**MSI** users can quit TiCap from the tray, run the newer `ticap-x64.msi`, check both versions and click **Update now**. To uninstall, search for TiCap under **Apps** in Windows Settings. Your preferences and recordings are kept.

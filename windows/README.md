@@ -13,7 +13,7 @@ Start with [main.c](main.c). `wWinMain` handles single-instance startup, install
 | 5 | Floating toolbar, tray menu, recording timer and dashed border | See [ui/toolbar.c](ui/toolbar.c), [ui/tray.c](ui/tray.c), and [ui/record_overlay.c](ui/record_overlay.c). The toolbar and selection hint share [ui/toolbar_style.h](ui/toolbar_style.h). |
 | 6 | Clipboard access and completion notices | See `publishClipboard`, `showCaptureSuccess`, and `showRecordingResult` in [ui/capture_result.c](ui/capture_result.c). |
 | 7 | Preferences, folder picker and hotkey registration | [settings/settings.c](settings/settings.c) manages preferences and the dialog. [settings/hotkeys.c](settings/hotkeys.c) handles registration and rollback, keeping saved combinations separate from active ones. |
-| 8 | Installation, in-place updates and removal | [install/dialogs.c](install/dialogs.c) handles user choices. [install/install.c](install/install.c) compares versions, replaces files, and rolls back failed updates. |
+| 8 | Installation, in-place updates and removal | [install/setup.c](install/setup.c) and [install/dialogs.c](install/dialogs.c) handle the EXE dialogs. [install/install.c](install/install.c) handles EXE updates and rollback. [msi/TiCap.wxs](msi/TiCap.wxs) defines the native MSI wizard and [msi/actions.c](msi/actions.c) supplies its properties. |
 | 9 | Dialogs, controls, icons and localization | See [resources/ticap.rc](resources/ticap.rc), [resources/resource.h](resources/resource.h), [ui/dialog_controls.c](ui/dialog_controls.c), and [language.h](language.h). |
 | 10 | Screenshot editing and undo | [capture/screenshot_editor.c](capture/screenshot_editor.c) owns the annotation bitmap and history. [ui/screenshot_tools.c](ui/screenshot_tools.c) handles the two toolbar rows, tooltips and monitor placement. |
 
@@ -39,3 +39,20 @@ To run the CI tests, configure with `cmake --preset release -DBUILD_TESTING=ON`,
 2. Add new source files to [CMakeLists.txt](../CMakeLists.txt). For consumers of the generated `ticap_version.h`, also update `OBJECT_DEPENDS`. Run an incremental build and compare versions in the EXE, tray menu, Settings, and update dialog.
 3. For selection changes, test both capture modes. Grow and shrink a selection, cross the drag origin, and try both directions on offset monitors. Check for flicker and stale borders, retry a region that is too small, and verify single-display and all-display shortcuts.
 4. For recording and installation changes, check cancellation before the first frame, exclusion of the recording border, hotkey conflicts, and preference retention across updates.
+
+## Windows Installer (MSI)
+
+Build the full Windows preset first. It produces `bin/ticap.exe` and places `ticap_msi.dll` in the preset's build directory. Windows Installer displays the setup, upgrade and progress pages. WiX embeds the DLL in the package to supply localized text and version information and preserve shortcuts during upgrades. Only the EXE is installed. With the .NET 9 SDK or newer, install WiX locally and package the build.
+
+```powershell
+dotnet tool install wix --version 5.0.2 --tool-path bin/wix --allow-roll-forward
+.\windows\msi\pack.ps1 -Wix .\bin\wix\wix.exe
+```
+
+If WiX 5 is on PATH, run `.\windows\msi\pack.ps1` directly. Both presets put `ticap-x64.msi` beside `ticap.exe` in `bin/`. Release packages use the EXE's release version. Development builds use a separate upgrade code and a timestamp packed into the three MSI version fields.
+
+The MSI installs for the current user under `%LOCALAPPDATA%\TiCap (MSI)` or `%LOCALAPPDATA%\TiCap Dev (MSI)`. Windows Installer owns the executable, Start menu shortcut and path registration in `HKCU\Software\TiCap.MSI`. Only the registered executable skips the standalone installer. Both editions share preferences and recordings and only one copy runs at a time.
+
+Interactive installation lets the user choose a desktop shortcut, startup at sign-in and launch after installation. An upgrade shows the two app versions and preserves the existing desktop and Startup folder shortcuts. Silent installation skips the prompts and never launches TiCap. Uninstall removes the MSI shortcuts and registration and deletes the installation directory if empty. The EXE's Run entry is independent.
+
+To verify an upgrade, keep an earlier development MSI in another folder. With no development MSI installed, run `.\tests\msi.ps1 -PreviousMsi <path-to-older-msi>`. The test installs both development packages in order, checks their registrations and shortcuts, and uninstalls the test copy without starting TiCap.

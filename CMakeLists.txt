@@ -73,6 +73,8 @@ if(WIN32)
             target_link_options(ticap_tests PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
         endif()
     endif()
+elseif(APPLE)
+    add_subdirectory(macos)
 endif()
 
 if(TARGET ticap_tests)

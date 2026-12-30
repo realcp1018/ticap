@@ -46,3 +46,24 @@ jobs:
               $header -cnotcontains ('#define TICAP_FILE_VERSION "{0}"' -f $info.FileVersion)) {
             throw "The executable version does not match ticap_version.h."
           }
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build TiCap for Apple silicon and Intel
+        run: |
+          cmake --preset release -DBUILD_TESTING=ON -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake --build --preset release
+
+      - name: Run macOS regression tests
+        run: ctest --test-dir bin/build --output-on-failure --no-tests=error
+
+      - name: Check macOS app bundle
+        run: |
+          plutil -lint bin/TiCap.app/Contents/Info.plist
+          lipo -verify_arch arm64 x86_64 bin/TiCap.app/Contents/MacOS/TiCap
+          codesign --verify --strict bin/TiCap.app

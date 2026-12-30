@@ -39,7 +39,12 @@ jobs:
             throw "The executable version does not match the tag."
           }
 
+      - name: Build the per-user MSI
+        run: |
+          dotnet tool install wix --version 5.0.2 --tool-path bin/wix --allow-roll-forward
+          ./windows/msi/pack.ps1 -Wix ./bin/wix/wix.exe
+
       - name: Publish TiCap
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$env:GITHUB_REF_NAME" bin/ticap.exe --verify-tag --title "TiCap $env:GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$env:GITHUB_REF_NAME" bin/ticap.exe bin/ticap-x64.msi --verify-tag --title "TiCap $env:GITHUB_REF_NAME" --generate-notes

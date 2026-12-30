@@ -126,7 +126,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
                      NULL, &useEnglish, &languageSize) != ERROR_SUCCESS)
         useEnglish = PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_CHINESE;
     WCHAR target[MAX_PATH];
-    BOOL found = findInstallation(target, &installed);
+    BOOL msi = isMsiInstallation();
+    BOOL found = !msi && findInstallation(target, &installed);
     if (!lstrcmpW(args, L"--uninstall")) {
         int result = installed ? confirmUninstall(target, running) : 1;
         CloseHandle(singleton);
@@ -163,14 +164,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     if (found) {
         if (!installed)
             return launchInstalled(singleton, target, trayOnly, NULL);
-    } else if (!trayOnly && offerInstall(NULL)) {
+    } else if (!msi && !trayOnly && offerInstall(NULL)) {
         return launchInstalled(singleton, pendingInstallation(), FALSE, NULL);
     }
     HWND hwnd = createToolbar(instance, windowProc);
     if (!hwnd || !createTray(hwnd))
         return 1;
     showToolbar(hwnd, trayOnly);
-    loadSettings(hwnd, installed);
+    loadSettings(hwnd, installed || msi);
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         if (processSettingsMessage(&msg))

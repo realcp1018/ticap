@@ -47,6 +47,11 @@ jobs:
             throw "The executable version does not match ticap_version.h."
           }
 
+      - name: Build the per-user MSI
+        run: |
+          dotnet tool install wix --version 5.0.2 --tool-path bin/wix --allow-roll-forward
+          ./windows/msi/pack.ps1 -Wix ./bin/wix/wix.exe
+
   macos:
     runs-on: macos-15
     steps:

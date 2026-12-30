@@ -9,6 +9,7 @@
 
 static const WCHAR runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const WCHAR uninstallKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TiCap";
+static WCHAR msiShortcut[64];
 
 // Use Windows' per-user locations, including redirected desktops and Start menus.
 static BOOL userPath(REFKNOWNFOLDERID id, DWORD flags, const WCHAR *suffix, WCHAR path[MAX_PATH]) {
@@ -24,6 +25,19 @@ static BOOL userPath(REFKNOWNFOLDERID id, DWORD flags, const WCHAR *suffix, WCHA
 static BOOL currentExecutable(WCHAR path[MAX_PATH]) {
     DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
     return length && length < MAX_PATH;
+}
+
+// Match the running file, so an MSI never redirects to or updates the standalone copy.
+BOOL isMsiInstallation(void) {
+    const WCHAR *names[] = {L"TiCap (MSI)", L"TiCap Dev (MSI)"};
+    WCHAR path[MAX_PATH], source[MAX_PATH];
+    for (int i = 0; i < ARRAYSIZE(names); ++i) {
+        DWORD bytes = sizeof(path);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\TiCap.MSI", names[i], RRF_RT_REG_SZ,
+                         NULL, path, &bytes) == ERROR_SUCCESS && currentExecutable(source) && !lstrcmpiW(path, source))
+            return SUCCEEDED(StringCchPrintfW(msiShortcut, ARRAYSIZE(msiShortcut), L"%s.lnk", names[i]));
+    }
+    return FALSE;
 }
 
 // Check the installed file without creating any directories or relying on a past choice.
@@ -94,12 +108,27 @@ BOOL updateAvailable(const WCHAR *target, WCHAR version[32]) {
 
 // Check the current user's startup entry without requiring administrator access.
 BOOL autoStartEnabled(void) {
+    if (*msiShortcut) {
+        WCHAR path[MAX_PATH];
+        return userPath(&FOLDERID_Startup, KF_FLAG_DONT_VERIFY, msiShortcut, path) &&
+               GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+    }
     return RegGetValueW(HKEY_CURRENT_USER, runKey, L"TiCap", RRF_RT_REG_SZ,
                         NULL, NULL, NULL) == ERROR_SUCCESS;
 }
 
 // Both the installer and Settings use the same quoted executable path.
 BOOL setAutoStart(BOOL enabled, const WCHAR *executable) {
+    if (*msiShortcut) {
+        // Windows Installer removes this optional shortcut on uninstall.
+        WCHAR startup[MAX_PATH], link[MAX_PATH];
+        if (!userPath(&FOLDERID_Startup, enabled ? KF_FLAG_CREATE : KF_FLAG_DONT_VERIFY, msiShortcut, startup))
+            return FALSE;
+        if (!enabled)
+            return DeleteFileW(startup) || GetLastError() == ERROR_FILE_NOT_FOUND;
+        return userPath(&FOLDERID_Programs, KF_FLAG_DONT_VERIFY, msiShortcut, link) &&
+               CopyFileW(link, startup, TRUE);
+    }
     if (!enabled) {
         if (!autoStartEnabled())
             return TRUE;

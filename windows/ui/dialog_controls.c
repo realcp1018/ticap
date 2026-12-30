@@ -128,7 +128,8 @@ static void drawSwitch(HDC target, RECT r, BOOL on, BOOL focus, BOOL hot) {
 // Share the paint, hover and focus behavior of native dialog controls.
 LRESULT handleDialogControl(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR hot, SUBCLASSPROC proc) {
     BOOL field = id >= IDC_KEY_SCREENSHOT && id <= IDC_KEY_TOGGLE;
-    BOOL toggle = id == IDC_AUTOSTART || id == IDC_COPY_VIDEO || id == IDC_CLEAN_RECORDINGS || id == IDC_DESKTOP_LINK || id == IDC_KEEP_SETTINGS;
+    BOOL toggle = id == IDC_AUTOSTART || id == IDC_COPY_VIDEO || id == IDC_CLEAN_RECORDINGS ||
+                  id == IDC_DESKTOP_LINK || id == IDC_KEEP_SETTINGS || id == IDC_LAUNCH;
     if (msg == WM_UPDATEUISTATE && !field) {
         InvalidateRect(hwnd, NULL, FALSE);
         return DefWindowProcW(hwnd, msg, wp, lp);

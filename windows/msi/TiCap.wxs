@@ -1,0 +1,112 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="$(var.Name)" Manufacturer="TiCap" Version="$(var.Version)"
+           UpgradeCode="$(var.UpgradeCode)" Scope="perUser" Compressed="yes">
+    <MajorUpgrade Schedule="afterInstallExecute" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="TiCap.ico" SourceFile="$(sys.SOURCEFILEDIR)..\resources\ticap.ico" />
+    <Property Id="ARPPRODUCTICON" Value="TiCap.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <Binary Id="Actions" SourceFile="$(var.Actions)" />
+    <Binary Id="WizardIcon" SourceFile="$(sys.SOURCEFILEDIR)..\resources\ticap.ico" />
+    <Property Id="TICAP_DESKTOP" Secure="yes" />
+    <Property Id="TICAP_STARTUP" Secure="yes" />
+    <Property Id="TICAP_LAUNCH" Secure="yes" />
+    <CustomAction Id="PrepareWizard" BinaryRef="Actions" DllEntry="PrepareWizard" />
+    <CustomAction Id="KeepShortcuts" BinaryRef="Actions" DllEntry="KeepShortcuts" />
+    <CustomAction Id="LaunchTiCap" FileRef="TiCapExe" ExeCommand="" Return="asyncNoWait" />
+
+    <UI>
+      <TextStyle Id="Normal" FaceName="Microsoft YaHei UI" Size="9" />
+      <TextStyle Id="Heading" FaceName="Microsoft YaHei UI" Size="12" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="Normal" />
+
+      <Dialog Id="SetupDlg" Title="[ProductName]" Width="268" Height="172">
+        <Control Id="Logo" Type="Icon" X="16" Y="12" Width="24" Height="24" Text="WizardIcon" />
+        <Control Id="Title" Type="Text" X="48" Y="15" Width="204" Height="19" Text="{\Heading}[WizardHeading]" />
+        <Control Id="Info" Type="Text" X="16" Y="45" Width="236" Height="19" Text="[WizardNote]" />
+        <!-- The first tab stop must remain visible on both installation and upgrade. -->
+        <Control Id="Confirm" Type="PushButton" X="114" Y="144" Width="68" Height="19" Default="yes" Text="[ConfirmText]">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="189" Y="144" Width="63" Height="19" Cancel="yes" Text="[CancelText]">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+        <Control Id="Desktop" Type="CheckBox" X="16" Y="69" Width="236" Height="14" Property="TICAP_DESKTOP"
+                 CheckBoxValue="1" Text="[DesktopText]" Hidden="yes" ShowCondition="NOT WIX_UPGRADE_DETECTED" />
+        <Control Id="Startup" Type="CheckBox" X="16" Y="90" Width="236" Height="14" Property="TICAP_STARTUP"
+                 CheckBoxValue="1" Text="[StartupText]" Hidden="yes" ShowCondition="NOT WIX_UPGRADE_DETECTED" />
+        <Control Id="Launch" Type="CheckBox" X="16" Y="111" Width="236" Height="14" Property="TICAP_LAUNCH"
+                 CheckBoxValue="1" Text="[LaunchText]" Hidden="yes" ShowCondition="NOT WIX_UPGRADE_DETECTED" />
+        <Control Id="CurrentLabel" Type="Text" X="16" Y="74" Width="84" Height="16" Text="[CurrentText]"
+                 Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED" />
+        <Control Id="CurrentVersion" Type="Text" X="102" Y="74" Width="150" Height="16" Text="[CurrentVersion]"
+                 Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED" />
+        <Control Id="NewLabel" Type="Text" X="16" Y="99" Width="84" Height="16" Text="[NewText]"
+                 Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED" />
+        <Control Id="NewVersion" Type="Text" X="102" Y="99" Width="150" Height="16" Text="$(var.AppVersion)"
+                 Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED" />
+        <Control Id="Separator" Type="Line" X="0" Y="136" Width="268" Height="1" />
+      </Dialog>
+
+      <Dialog Id="ProgressDlg" Title="[ProductName]" Width="268" Height="172" Modeless="yes">
+        <Control Id="Logo" Type="Icon" X="16" Y="12" Width="24" Height="24" Text="WizardIcon" />
+        <Control Id="Title" Type="Text" X="48" Y="15" Width="204" Height="19" Text="{\Heading}[ProgressHeading]" />
+        <Control Id="Info" Type="Text" X="16" Y="45" Width="236" Height="19" Text="[ProgressNote]" />
+        <Control Id="Progress" Type="ProgressBar" X="16" Y="73" Width="236" Height="12" ProgressBlocks="yes">
+          <Subscribe Event="SetProgress" Attribute="Progress" />
+        </Control>
+        <Control Id="Status" Type="Text" X="16" Y="96" Width="236" Height="30">
+          <Subscribe Event="ActionText" Attribute="Text" />
+        </Control>
+        <Control Id="Separator" Type="Line" X="0" Y="136" Width="268" Height="1" />
+        <Control Id="Cancel" Type="PushButton" X="189" Y="144" Width="63" Height="19" Cancel="yes" Text="[CancelText]">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+    </UI>
+
+    <InstallUISequence>
+      <Custom Action="PrepareWizard" Before="SetupDlg" Condition="UILevel = 5 AND NOT Installed AND NOT REMOVE" />
+      <Show Dialog="SetupDlg" Before="CostFinalize" Condition="UILevel = 5 AND NOT Installed AND NOT REMOVE" />
+      <Show Dialog="ProgressDlg" Before="ExecuteAction" Condition="UILevel = 5 AND NOT Installed AND NOT REMOVE" />
+    </InstallUISequence>
+    <InstallExecuteSequence>
+      <Custom Action="KeepShortcuts" Before="CostFinalize" Condition="WIX_UPGRADE_DETECTED AND NOT Installed" />
+      <Custom Action="LaunchTiCap" After="InstallFinalize"
+              Condition="UILevel = 5 AND TICAP_LAUNCH AND NOT Installed AND NOT REMOVE" />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="InstallFolder" Name="$(var.Name)">
+        <Component Id="TiCap" Guid="$(var.ComponentCode)">
+          <File Id="TiCapExe" Source="$(var.Executable)" />
+          <RegistryValue Root="HKCU" Key="Software\TiCap.MSI" Name="$(var.Name)"
+                         Type="string" Value="[#TiCapExe]" KeyPath="yes" />
+          <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="$(var.Name)"
+                    Target="[#TiCapExe]" WorkingDirectory="InstallFolder" Icon="TiCap.ico" />
+          <RemoveFile Id="StartupLink" Directory="StartupFolder" Name="$(var.Name).lnk" On="uninstall" />
+          <RemoveFolder Id="InstallFolder" On="uninstall" />
+        </Component>
+        <Component Id="DesktopLink" Condition="TICAP_DESKTOP">
+          <RegistryValue Root="HKCU" Key="Software\TiCap.MSI" Name="$(var.Name).Desktop"
+                         Type="integer" Value="1" KeyPath="yes" />
+          <Shortcut Id="DesktopLink" Directory="DesktopFolder" Name="$(var.Name)"
+                    Target="[InstallFolder]ticap.exe" WorkingDirectory="InstallFolder" Icon="TiCap.ico" />
+        </Component>
+        <Component Id="StartupLink" Condition="TICAP_STARTUP">
+          <RegistryValue Root="HKCU" Key="Software\TiCap.MSI" Name="$(var.Name).Startup"
+                         Type="integer" Value="1" KeyPath="yes" />
+          <Shortcut Id="StartupLink" Directory="StartupFolder" Name="$(var.Name)"
+                    Target="[InstallFolder]ticap.exe" WorkingDirectory="InstallFolder" Icon="TiCap.ico" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main">
+      <ComponentRef Id="TiCap" />
+      <ComponentRef Id="DesktopLink" />
+      <ComponentRef Id="StartupLink" />
+    </Feature>
+  </Package>
+</Wix>

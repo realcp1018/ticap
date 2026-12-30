@@ -42,6 +42,7 @@ if(WIN32)
         windows/settings/hotkeys.c
         windows/install/install.c
         windows/install/dialogs.c
+        windows/install/setup.c
         windows/resources/ticap.rc)
     target_compile_features(ticap PRIVATE c_std_17 cxx_std_17)
     target_compile_definitions(ticap PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
@@ -55,14 +56,24 @@ if(WIN32)
         windows/ui/tray.c
         windows/settings/settings.c
         windows/install/install.c
-        windows/install/dialogs.c
+        windows/install/setup.c
         windows/resources/ticap.rc
         PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/ticap_version.h")
     target_include_directories(ticap PRIVATE windows "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(ticap PRIVATE shell32 user32 gdi32 comctl32 advapi32 version dwmapi msimg32 ole32 mfplat mfreadwrite mfuuid delayimp)
+    # Windows Installer owns the UI. The embedded actions only supply MSI properties.
+    add_library(ticap_msi MODULE windows/msi/actions.c windows/install/install.c)
+    set_target_properties(ticap_msi PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+                          RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    add_dependencies(ticap_msi ticap_version)
+    target_compile_features(ticap_msi PRIVATE c_std_17)
+    target_compile_definitions(ticap_msi PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
+    target_include_directories(ticap_msi PRIVATE windows "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(ticap_msi PRIVATE msi shell32 user32 advapi32 version ole32)
     if(MSVC)
-        set_property(TARGET ticap PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        set_property(TARGET ticap ticap_msi PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
         target_compile_options(ticap PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8;/W4>" $<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CONFIG:Release>>:/Os>)
+        target_compile_options(ticap_msi PRIVATE $<TARGET_PROPERTY:ticap,COMPILE_OPTIONS>)
         target_link_options(ticap PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll $<$<CONFIG:Release>:/OPT:REF,ICF>)
     endif()
     if(BUILD_TESTING)

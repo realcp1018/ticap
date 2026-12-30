@@ -1,12 +1,15 @@
 #include "check.h"
-#include "capture/selection.h"
 #include "capture/screenshot_editor.h"
 #include "ui/screenshot_tools.h"
 #include "ui/toolbar.h"
 
+// Exercise the selector's private snapshot function with an in-memory bitmap.
+#include "capture/selection.c"
+
 void testRecordingSize(void);
 void testRecordingStop(void);
 void testRecordingCleanup(void);
+void testLeaks(BOOL recording);
 
 // Include a monitor's last pixel in either drag direction, but ignore empty gestures.
 static void testSelection(void) {
@@ -42,6 +45,24 @@ static void testTooltip(void) {
 static ShotTool selected;
 static BOOL canUndo;
 
+// Keep synthetic screenshots off the system clipboard.
+BOOL publishClipboard(HWND window, UINT format, HANDLE data) {
+    (void)window;
+    (void)format;
+    (void)data;
+    return FALSE;
+}
+
+// Suppress desktop notifications in the test process.
+void showCaptureSuccess(RECT area, const WCHAR *message, UINT duration) {
+    (void)area;
+    (void)message;
+    (void)duration;
+}
+
+// The test creates no notification window.
+void dismissCaptureNotice(void) {}
+
 // Supply the editor with a tool without creating visible toolbar windows.
 BOOL showScreenshotTools(HWND parent, RECT area) {
     (void)parent;
@@ -59,13 +80,14 @@ void enableScreenshotUndo(BOOL enabled) { canUndo = enabled; }
 ShotTool screenshotTool(void) { return selected; }
 
 // Render a synthetic image through the editor's normal input, preview and undo paths.
-static void testEditor(void) {
+void testEditor(int command) {
     HWND window = CreateWindowW(L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
     HDC source = CreateCompatibleDC(NULL), preview = CreateCompatibleDC(NULL);
-    HBITMAP original = CreateBitmap(64, 64, 1, 32, NULL), output = CreateBitmap(64, 64, 1, 32, NULL);
-    CHECK(window && source && preview && original && output);
-    CHECK(SelectObject(source, original) && SelectObject(preview, output));
-    CHECK(PatBlt(source, 0, 0, 64, 64, WHITENESS) && PatBlt(source, 30, 0, 1, 64, BLACKNESS));
+    HBITMAP output = CreateBitmap(64, 64, 1, 32, NULL);
+    CHECK(window && source && preview && output && SelectObject(preview, output));
+    CHECK(PatBlt(preview, 0, 0, 64, 64, WHITENESS) && PatBlt(preview, 30, 0, 1, 64, BLACKNESS));
+    HBITMAP original = snapshot(preview, (RECT){0, 0, 64, 64}, SRCCOPY);
+    CHECK(original && SelectObject(source, original));
     RECT area = {4, 4, 60, 60};
     CHECK(beginScreenshotEdit(window, source, area));
     selected = (ShotTool){.kind = SHOT_RECT, .size = 1, .color = RGB(255, 0, 0)};
@@ -101,10 +123,17 @@ static void testEditor(void) {
     CHECK(screenshotEditMessage(window, WM_LBUTTONUP, MK_SHIFT, MAKELPARAM(8, 39)) == EDIT_HANDLED);
     drawScreenshotEdit(preview, area);
     CHECK(canUndo && GetPixel(preview, 18, 35) == selected.color && GetPixel(preview, 44, 35) == RGB(255, 255, 255));
-    CHECK(screenshotEditMessage(window, WM_COMMAND, SHOT_UNDO, 0) == EDIT_HANDLED);
-    drawScreenshotEdit(preview, area);
-    CHECK(!canUndo && GetPixel(preview, 18, 35) == RGB(255, 255, 255));
-    CHECK(!endScreenshotEdit(TRUE));
+    if (command == SHOT_UNDO) {
+        CHECK(screenshotEditMessage(window, WM_COMMAND, SHOT_UNDO, 0) == EDIT_HANDLED);
+        drawScreenshotEdit(preview, area);
+        CHECK(!canUndo && GetPixel(preview, 18, 35) == RGB(255, 255, 255));
+        CHECK(!endScreenshotEdit(TRUE));
+    } else {
+        BOOL copy = command == SHOT_COPY;
+        CHECK(screenshotEditMessage(window, WM_COMMAND, command, 0) == (copy ? EDIT_COPY : EDIT_CANCEL));
+        HBITMAP result = endScreenshotEdit(copy);
+        CHECK(copy ? result && DeleteObject(result) : !result);
+    }
     DeleteDC(preview);
     DeleteDC(source);
     DeleteObject(output);
@@ -117,10 +146,12 @@ int main(int argc, char **argv) {
     CHECK(argc == 2);
     if (!strcmp(argv[1], "selection")) testSelection();
     else if (!strcmp(argv[1], "recording_size")) testRecordingSize();
-    else if (!strcmp(argv[1], "editor")) testEditor();
+    else if (!strcmp(argv[1], "editor")) testEditor(SHOT_UNDO);
     else if (!strcmp(argv[1], "recording_stop")) testRecordingStop();
     else if (!strcmp(argv[1], "tooltip")) testTooltip();
     else if (!strcmp(argv[1], "recording_cleanup")) testRecordingCleanup();
+    else if (!strcmp(argv[1], "screenshot_leak")) testLeaks(FALSE);
+    else if (!strcmp(argv[1], "recording_leak")) testLeaks(TRUE);
     else return EXIT_FAILURE;
     return 0;
 }

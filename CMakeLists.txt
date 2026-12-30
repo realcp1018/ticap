@@ -58,8 +58,14 @@ if(WIN32)
         target_link_options(ticap PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll $<$<CONFIG:Release>:/OPT:REF,ICF>)
     endif()
     if(BUILD_TESTING)
-        add_executable(ticap_tests tests/windows.c tests/recording.cpp
-            windows/capture/screenshot_editor.c windows/capture/mp4_writer.cpp windows/capture/recording_files.cpp)
+        add_executable(ticap_tests tests/windows.c tests/recording.cpp tests/leaks.c
+            windows/capture/screenshot_editor.c windows/capture/recording_session.c
+            windows/capture/recording_files.cpp)
+        # Track production sources included directly by the tests.
+        set_source_files_properties(tests/windows.c PROPERTIES
+            OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/windows/capture/selection.c")
+        set_source_files_properties(tests/recording.cpp PROPERTIES
+            OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/windows/capture/mp4_writer.cpp")
         target_compile_features(ticap_tests PRIVATE c_std_17 cxx_std_17)
         target_compile_definitions(ticap_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
         target_include_directories(ticap_tests PRIVATE windows)
@@ -76,10 +82,13 @@ if(TARGET ticap_tests)
     target_link_libraries(ticap_tests PRIVATE $<TARGET_PROPERTY:ticap,LINK_LIBRARIES>)
     set(suites selection recording_size editor recording_stop tooltip)
     if(WIN32)
-        list(APPEND suites recording_cleanup)
+        list(APPEND suites recording_cleanup screenshot_leak recording_leak)
     endif()
     foreach(suite IN LISTS suites)
         add_test(NAME ${suite} COMMAND ticap_tests ${suite})
         set_tests_properties(${suite} PROPERTIES TIMEOUT 30)
     endforeach()
+    if(WIN32)
+        set_tests_properties(recording_leak PROPERTIES TIMEOUT 300)
+    endif()
 endif()

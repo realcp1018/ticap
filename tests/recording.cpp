@@ -1,6 +1,31 @@
 #include "check.h"
+#include "app_messages.h"
 #include "capture/mp4_writer.h"
 #include "capture/recording_files.h"
+
+extern "C" HWND recordingWindow;
+
+// Each recording has its own worker. Request a normal stop on its fourth synthetic frame.
+static BOOL testStretchBlt(HDC dc, int x, int y, int w, int h, HDC, int, int, int, int, DWORD) {
+    static thread_local int frames;
+    return PatBlt(dc, x, y, w, h, frames % 2 ? WHITENESS : BLACKNESS) &&
+           (++frames != 4 || PostMessageW(recordingWindow, WM_COMMAND, RECORD, 0));
+}
+
+// Exercise cursor drawing at a fixed point without querying the user's cursor.
+static BOOL testCursorInfo(CURSORINFO *cursor) {
+    cursor->flags = CURSOR_SHOWING;
+    cursor->hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    cursor->ptScreenPos = {16, 16};
+    return cursor->hCursor != nullptr;
+}
+
+// Substitute only the desktop inputs while compiling the production writer for tests.
+#define StretchBlt testStretchBlt
+#define GetCursorInfo testCursorInfo
+#include "capture/mp4_writer.cpp"
+#undef GetCursorInfo
+#undef StretchBlt
 
 // Exercise the deletion predicate with synthetic metadata, never the user's files.
 extern "C" void testRecordingCleanup(void) {

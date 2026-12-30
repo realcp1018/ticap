@@ -1,6 +1,11 @@
-# TiCap
+<h1 align="center">
+  <img src="docs/images/logo.png" alt="" width="96" height="96"><br>
+  TiCap
+</h1>
 
-[简体中文](README_zh.md)
+<p align="center">
+  English | <a href="README_zh.md">简体中文</a>
+</p>
 
 **TiCap (Tiny Capture)** is a lightweight screenshot and screen recording app for Windows. It works offline, needs no account, and has no ads.
 

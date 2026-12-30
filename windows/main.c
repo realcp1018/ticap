@@ -163,12 +163,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     if (found) {
         if (!installed)
             return launchInstalled(singleton, target, trayOnly, NULL);
-    } else if (!trayOnly) {
-        DWORD declined = 0, bytes = sizeof(declined);
-        RegGetValueW(HKEY_CURRENT_USER, settingsKey, L"InstallDeclined", RRF_RT_REG_DWORD | RRF_ZEROONFAILURE,
-                     NULL, &declined, &bytes);
-        if (declined != 1 && offerInstall(NULL))
-            return launchInstalled(singleton, pendingInstallation(), FALSE, NULL);
+    } else if (!trayOnly && offerInstall(NULL)) {
+        return launchInstalled(singleton, pendingInstallation(), FALSE, NULL);
     }
     HWND hwnd = createToolbar(instance, windowProc);
     if (!hwnd || !createTray(hwnd))

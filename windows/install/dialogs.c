@@ -144,16 +144,11 @@ static INT_PTR CALLBACK uninstallProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) 
     return setupDialog(dlg, msg, wp, lp, IDCANCEL);
 }
 
-// Save the setup language on installation and remember a portable choice until then.
+// Save the language after installation. "Not now" applies only to this session.
 BOOL offerInstall(HWND owner) {
     INT_PTR result = DialogBoxW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_INSTALL), owner, installProc);
-    if (result == IDCANCEL) {
-        DWORD declined = 1;
-        RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey, L"InstallDeclined", REG_DWORD, &declined, sizeof(declined));
-    } else if (result == IDOK) {
+    if (result == IDOK)
         RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey, L"English", REG_DWORD, &useEnglish, sizeof(useEnglish));
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, settingsKey, L"InstallDeclined");
-    }
     return result == IDOK;
 }
 

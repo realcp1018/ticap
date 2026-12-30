@@ -51,6 +51,7 @@ static void testEditor(void) {
     });
     TCEditor *editor = [[TCEditor alloc] initWithArea:display.frame displays:@[display]];
     editor.changed = ^{};
+    editor.brushChanged = ^(CGFloat size) {};
     [editor setTool:TCShape];
     [editor mouseDown:NSMakePoint(28, 64) view:nil];
     [editor drag:NSMakePoint(-28, 8) shift:NO finished:YES];
@@ -82,6 +83,12 @@ static void testEditor(void) {
     [editor drag:NSMakePoint(-28, 43) shift:YES finished:YES];
     CHECK(green(editor.image, 12, 36) < 200);
     CHECK(green(editor.image, 18, 39) < 200 && green(editor.image, 50, 39) == 255);
+    [editor mouseDown:NSMakePoint(-28, 8) view:nil];
+    [editor drag:NSMakePoint(28, 64) shift:NO finished:NO];
+    CHECK([editor escape] && editor.tool == TCArrow);
+    [editor drag:NSMakePoint(28, 64) shift:NO finished:YES];
+    CHECK([editor escape] && editor.tool == TCNone);
+    CHECK(![editor escape] && green(editor.image, 18, 39) < 200);
     [editor undo];
     CHECK(green(editor.image, 18, 39) == 255);
 }

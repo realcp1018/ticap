@@ -41,7 +41,12 @@ TiCap saves recordings as MP4 files in `Videos\TiCap` by default. To change the 
 
 - Before dragging, press `Enter` to select the screen under your pointer or `Alt+Enter` to select all screens.
 - While editing a screenshot, press `Ctrl+Z` to undo. Hold `Shift` while drawing an arrow to snap it to 45° increments.
-- Press `Enter` to finish typing or confirm the screenshot. Press `Esc` to clear the selection and again to exit.
+- With the text tool selected, click existing text to edit it, drag its border to move it, or click the `×` in the upper-right corner to delete it.
+- While typing, press `Enter`, `Alt+Enter`, `Ctrl+Enter`, or `Shift+Enter` to start a new line. Click the checkmark to copy the screenshot.
+- With no text box open, press `Enter` to confirm the screenshot.
+- While typing, press `Esc` once to keep the text, close the text box, and deselect the text tool. Click a blank area instead to add another text box.
+- During input method composition, a drag, or a stroke, `Esc` cancels that action first.
+- If a tool is highlighted, `Esc` deselects it and keeps your annotations. With no tool selected, `Esc` clears the selection and annotations. Press it again to exit.
 
 </details>
 

@@ -29,5 +29,5 @@ Selection uses global AppKit points. Only the recorder converts to display-local
 CI uses the `release` preset with `-DBUILD_TESTING=ON` and runs `ctest --test-dir bin/build --output-on-failure --no-tests=error` after building. The tests use synthetic images and start no screen streams.
 
 - Test dragging across displays at different scales, Return and Option+Return.
-- Check text input, undo, clipboard output and the two stages of Escape.
+- Check text input, undo and clipboard output. Verify Escape cancels composition or a gesture first. During text entry, one press should keep the text and deselect the tool together.
 - Record a region and verify the pointer appears in the MP4 while the border and timer stay out. Stop from the menu, a shortcut and Control Center.

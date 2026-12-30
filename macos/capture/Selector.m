@@ -182,6 +182,25 @@ static NSCursor *TCResizeCursor(int edge) {
     }
 }
 
+// Route the field editor's outer rim to the canvas, including during text entry.
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    if (hit && hit != self && [self.selector.editor fieldBorderAt:[self.window convertPointToScreen:point]])
+        return self;
+    return hit;
+}
+
+// Show editable text bounds without starting a gesture.
+- (void)mouseMoved:(NSEvent *)event {
+    if (self.selector.editor.tool == TCText && !self.selector.dragging) {
+        NSPoint p = [self.window convertPointToScreen:event.locationInWindow];
+        [self.selector.editor hoverTextAt:p];
+        int edge = selectionEdgeAt(TCToolbarRect(self.selector.area), p.x, -p.y, EDGE_REACH);
+        if (edge)
+            [TCResizeCursor(edge) set];
+    }
+}
+
 // Begin either a new rectangle or a gesture in the locked screenshot.
 - (void)mouseDown:(NSEvent *)event {
     TCSelector *selector = self.selector;
@@ -302,7 +321,7 @@ static NSCursor *TCResizeCursor(int edge) {
     self.completed(nil);
 }
 
-// Accept text first, then deliver an image on the next confirmation.
+// Commit any active text before publishing the screenshot.
 - (void)confirm:(BOOL)button {
     if ([self.editor finishText] && !button)
         return;
@@ -368,10 +387,12 @@ static NSCursor *TCResizeCursor(int edge) {
         return NO;
     if (event.keyCode == 53) {
         if (!event.isARepeat) {
-            if (self.editor) {
+            if (self.editor || (self.dragging && !self.recording)) {
+                self.dragging = NO;
+                if ([self.editor escape])
+                    return YES;
                 [self.editor close];
                 self.editor = nil;
-                self.dragging = NO;
                 self.area = NSZeroRect;
                 [self redraw];
             } else {
@@ -381,8 +402,10 @@ static NSCursor *TCResizeCursor(int edge) {
         return YES;
     }
     if (event.keyCode == 36 || event.keyCode == 76) {
-        if (input && (event.modifierFlags & NSEventModifierFlagShift))
-            return NO;
+        if (input) {
+            [(NSTextView *)input insertNewlineIgnoringFieldEditor:nil];
+            return YES;
+        }
         if (!event.isARepeat) {
             if (self.editor)
                 [self confirm:NO];
@@ -415,6 +438,7 @@ static NSCursor *TCResizeCursor(int edge) {
         window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
         window.releasedWhenClosed = NO;
         window.hasShadow = NO;
+        window.acceptsMouseMovedEvents = !recording;
         TCCanvas *view = [[TCCanvas alloc] initWithFrame:window.contentView.bounds];
         view.selector = self;
         view.display = display;

@@ -386,7 +386,7 @@ static LRESULT CALLBACK selectProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             closeSelection(hwnd, action == EDIT_COPY ? CAPTURE_REGION : CAPTURE_CANCEL, action == EDIT_ERROR);
         }
         if (action != EDIT_PASS)
-            return msg == WM_SETCURSOR;
+            return msg == WM_SETCURSOR || msg == WM_DRAWITEM;
     }
     switch (msg) {
     case WM_PAINT:
@@ -471,8 +471,14 @@ static LRESULT CALLBACK selectProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 OffsetRect(&selection, -GetSystemMetrics(SM_XVIRTUALSCREEN), -GetSystemMetrics(SM_YVIRTUALSCREEN));
             }
             lockSelection(hwnd, CAPTURE_SCREEN);
-        } else if (wp == VK_ESCAPE)
-            SendMessageW(hwnd, WM_CLOSE, 0, 0);
+        } else if (wp == VK_ESCAPE) {
+            if (!recording && GetCapture() == hwnd && !closePressed) {
+                ReleaseCapture();
+                SetRectEmpty(&selection);
+                InvalidateRect(hwnd, NULL, FALSE);
+            } else
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
         return 0;
     case WM_DISPLAYCHANGE:
     case WM_KILLFOCUS:

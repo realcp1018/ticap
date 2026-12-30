@@ -17,3 +17,5 @@ void enableScreenshotUndo(BOOL enabled);
 
 // Return physical pixel sizes so a drawn mark keeps its original scale.
 ShotTool screenshotTool(void);
+void selectScreenshotText(ShotTool tool);
+BOOL deselectScreenshotTool(void);

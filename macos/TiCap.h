@@ -69,9 +69,12 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area);
 - (void)beginResize;
 - (void)resizeTo:(NSRect)area;
 - (void)drawInArea:(NSRect)area;
+- (BOOL)fieldBorderAt:(NSPoint)point;
+- (void)hoverTextAt:(NSPoint)point;
 - (void)mouseDown:(NSPoint)point view:(NSView *)view;
 - (void)drag:(NSPoint)point shift:(BOOL)shift finished:(BOOL)finished;
 - (BOOL)finishText;
+- (BOOL)escape;
 - (void)undo;
 - (void)close;
 @end

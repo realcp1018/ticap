@@ -100,6 +100,156 @@ void enableScreenshotUndo(BOOL enabled) { canUndo = enabled; }
 // Return the active gesture's style just like the toolbar.
 ShotTool screenshotTool(void) { return selected; }
 
+// Track the palette restored by clicking an existing annotation.
+void selectScreenshotText(ShotTool tool) { selected = tool; }
+
+// Match the toolbar's second click on an active tool.
+BOOL deselectScreenshotTool(void) {
+    if (!selected.kind)
+        return FALSE;
+    selected.kind = SHOT_NONE;
+    return TRUE;
+}
+
+// Each click must open exactly one native field with the expected text.
+static HWND clickText(HWND window, LPARAM point, const WCHAR *expected) {
+    SendMessageW(window, WM_LBUTTONDOWN, 0, point);
+    SendMessageW(window, WM_LBUTTONUP, 0, point);
+    HWND field = FindWindowExW(window, NULL, L"EDIT", NULL);
+    CHECK(field && !FindWindowExW(window, field, L"EDIT", NULL));
+    WCHAR text[32];
+    GetWindowTextW(field, text, ARRAYSIZE(text));
+    CHECK(!wcscmp(text, expected));
+    return field;
+}
+
+// Exercise native input over a striped crop without showing a window or touching the clipboard.
+static void testText(void) {
+    WNDCLASSW wc = {.lpfnWndProc = selectProc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"TiCapTextTest"};
+    RegisterClassW(&wc);
+    HWND window = CreateWindowW(wc.lpszClassName, NULL, WS_POPUP | WS_CLIPCHILDREN,
+        0, 0, 320, 180, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+    HDC source = CreateCompatibleDC(NULL), preview = CreateCompatibleDC(NULL);
+    HBITMAP original = CreateBitmap(320, 180, 1, 32, NULL), output = CreateBitmap(320, 180, 1, 32, NULL);
+    CHECK(window && source && preview && SelectObject(source, original) && SelectObject(preview, output));
+    CHECK(PatBlt(source, 0, 0, 320, 180, WHITENESS) && PatBlt(source, 30, 0, 1, 180, BLACKNESS));
+    selection = (RECT){4, 4, 300, 160};
+    editing = beginScreenshotEdit(window, source, selection);
+    CHECK(editing);
+    selected = (ShotTool){.kind = SHOT_TEXT, .size = 24, .color = RGB(255, 0, 0)};
+    LPARAM a = MAKELPARAM(20, 20), b = MAKELPARAM(28, 104), hit = MAKELPARAM(28, 30), outside = MAKELPARAM(312, 172);
+    HWND field = clickText(window, a, L"");
+    RECT box;
+    CHECK(GetClientRect(field, &box) && box.right >= 5 * selected.size);
+    // Exercise both the key event and its translated character, including Ctrl+Enter's LF.
+    BYTE saved[256], modifiers[] = {0, VK_MENU, VK_CONTROL, VK_SHIFT};
+    CHECK(GetKeyboardState(saved));
+    for (int i = 0; i < ARRAYSIZE(modifiers); ++i) {
+        BYTE keys[256] = {0};
+        if (modifiers[i])
+            keys[modifiers[i]] = 0x80;
+        CHECK(SetKeyboardState(keys));
+        BOOL alt = modifiers[i] == VK_MENU;
+        LPARAM flags = MAKELPARAM(1, alt ? KF_ALTDOWN : 0);
+        SendMessageW(field, alt ? WM_SYSKEYDOWN : WM_KEYDOWN, VK_RETURN, flags);
+        SendMessageW(field, alt ? WM_SYSCHAR : WM_CHAR, modifiers[i] == VK_CONTROL ? L'\n' : L'\r', flags);
+        CHECK(IsWindow(field) && GetWindowTextLengthW(field) == 2 * (i + 1));
+    }
+    CHECK(SetKeyboardState(saved));
+    WCHAR lines[16];
+    CHECK(GetWindowTextW(field, lines, ARRAYSIZE(lines)) && !wcscmp(lines, L"\r\n\r\n\r\n\r\n"));
+    SendMessageW(field, EM_SETSEL, 0, -1);
+    SendMessageW(field, EM_REPLACESEL, TRUE, (LPARAM)L"");
+    SendMessageW(field, WM_PRINTCLIENT, (WPARAM)preview, PRF_CLIENT);
+    CHECK(GetPixel(preview, 10, 14) == 0 && GetPixel(preview, 11, 14) == RGB(255, 255, 255));
+    SendMessageW(field, EM_REPLACESEL, TRUE, (LPARAM)L"TiCap\r\n你好");
+    field = clickText(window, b, L"");
+    selected.size = 16;
+    selected.color = RGB(0, 0, 255);
+    SendMessageW(window, WM_COMMAND, SHOT_TOOL_CHANGED, 0);
+    SendMessageW(field, EM_REPLACESEL, TRUE, (LPARAM)L"Second");
+    field = clickText(window, hit, L"TiCap\r\n你好");
+    CHECK(selected.size == 24 && selected.color == RGB(255, 0, 0));
+    SendMessageW(field, WM_PRINTCLIENT, (WPARAM)preview, PRF_CLIENT);
+    CHECK(GetPixel(preview, 10, 3) == 0 && GetPixel(preview, 11, 3) == RGB(255, 255, 255));
+    SendMessageW(field, EM_SETSEL, 0, -1);
+    SendMessageW(field, EM_REPLACESEL, TRUE, (LPARAM)L"Revised");
+    SendMessageW(field, WM_IME_STARTCOMPOSITION, 0, 0);
+    SendMessageW(field, WM_KEYDOWN, VK_ESCAPE, 0);
+    CHECK(IsWindow(field) && selected.kind == SHOT_TEXT);
+    SendMessageW(field, WM_IME_ENDCOMPOSITION, 0, 0);
+    SendMessageW(field, WM_KEYDOWN, VK_ESCAPE, 0);
+    CHECK(!IsWindow(field) && editing && selected.kind == SHOT_NONE);
+    SendMessageW(window, WM_KEYDOWN, VK_ESCAPE, MAKELPARAM(1, KF_REPEAT));
+    CHECK(editing && screenshotEditMessage(window, WM_KEYDOWN, VK_ESCAPE, 0) == EDIT_DESELECT);
+    selected.kind = SHOT_TEXT;
+    SendMessageW(window, WM_MOUSEMOVE, 0, hit);
+    clickText(window, hit, L"Revised");
+    HWND button = FindWindowExW(window, NULL, L"BUTTON", NULL);
+    CHECK(button);
+    SendMessageW(button, BM_CLICK, 0, 0);
+    CHECK(!FindWindowExW(window, NULL, L"EDIT", NULL));
+    clickText(window, hit, L"");
+    SendMessageW(window, WM_LBUTTONDOWN, 0, outside);
+    SendMessageW(window, WM_COMMAND, SHOT_UNDO, 0);
+    clickText(window, hit, L"Revised");
+    SendMessageW(window, WM_LBUTTONDOWN, 0, outside);
+    SendMessageW(window, WM_COMMAND, SHOT_UNDO, 0);
+    // Drag a live field, then move the committed mark from its top edge and undo both moves.
+    field = clickText(window, hit, L"TiCap\r\n你好");
+    SendMessageW(field, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(1, 12));
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(161, 44));
+    SendMessageW(field, WM_KEYDOWN, VK_ESCAPE, 0);
+    SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(161, 44));
+    CHECK(GetWindowRect(field, &box) && GetCapture() != window);
+    MapWindowPoints(NULL, window, (POINT *)&box, 2);
+    CHECK(box.left == 20 && box.top == 20);
+    SendMessageW(field, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(1, 12));
+    SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(161, 44));
+    CHECK(GetWindowRect(field, &box));
+    MapWindowPoints(NULL, window, (POINT *)&box, 2);
+    CHECK(box.left == 160 && box.top == 32);
+    SendMessageW(window, WM_LBUTTONDOWN, 0, outside);
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(170, 33));
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(-10, -10));
+    SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(-10, -10));
+    CHECK(!FindWindowExW(window, NULL, L"EDIT", NULL));
+    field = clickText(window, MAKELPARAM(16, 16), L"TiCap\r\n你好");
+    CHECK(GetWindowRect(field, &box));
+    MapWindowPoints(NULL, window, (POINT *)&box, 2);
+    CHECK(box.left == selection.left && box.top == selection.top);
+    SendMessageW(window, WM_LBUTTONDOWN, 0, outside);
+    SendMessageW(window, WM_COMMAND, SHOT_UNDO, 0);
+    clickText(window, MAKELPARAM(170, 42), L"TiCap\r\n你好");
+    SendMessageW(window, WM_LBUTTONDOWN, 0, outside);
+    SendMessageW(window, WM_COMMAND, SHOT_UNDO, 0);
+    clickText(window, hit, L"TiCap\r\n你好");
+    clickText(window, MAKELPARAM(34, 110), L"Second");
+    RECT close;
+    CHECK(GetWindowRect(FindWindowExW(window, NULL, L"BUTTON", NULL), &close));
+    MapWindowPoints(NULL, window, (POINT *)&close, 2);
+    CHECK(screenshotEditMessage(window, WM_COMMAND, SHOT_COPY, 0) == EDIT_COPY);
+    editing = FALSE;
+    HBITMAP result = endScreenshotEdit(TRUE);
+    CHECK(result && SelectObject(source, result));
+    CHECK(GetPixel(source, (close.left + close.right) / 2 - 4, (close.top + close.bottom) / 2 - 4) == RGB(255, 255, 255));
+    CHECK(GetPixel(source, 26, 101) == 0 && GetPixel(source, 27, 101) == RGB(255, 255, 255));
+    BOOL ink = FALSE;
+    for (int y = 3; y < 30 && !ink; ++y)
+        for (int x = 3; x < 32; ++x) {
+            COLORREF pixel = GetPixel(preview, x, y);
+            if (GetRValue(pixel) > GetGValue(pixel) && GetPixel(source, x + 16, y + 16) == pixel)
+                ink = TRUE;
+        }
+    CHECK(ink);
+    DeleteDC(source);
+    DeleteDC(preview);
+    DeleteObject(original);
+    DeleteObject(output);
+    DeleteObject(result);
+    DestroyWindow(window);
+}
+
 // Render a synthetic image through the editor's normal input, preview and undo paths.
 void testEditor(int command) {
     HWND window = CreateWindowW(L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
@@ -162,6 +312,20 @@ void testEditor(int command) {
     drawScreenshotEdit(preview, area);
     CHECK(canUndo && GetPixel(preview, 18, 35) == selected.color && GetPixel(preview, 44, 35) == RGB(255, 255, 255));
     if (command == SHOT_UNDO) {
+        // Escape cancels just the live mosaic, then the tool, then the selection.
+        COLORREF arrow = selected.color;
+        selected = (ShotTool){.kind = SHOT_MOSAIC, .size = 12, .grain = 8};
+        CHECK(screenshotEditMessage(window, WM_LBUTTONDOWN, 0, MAKELPARAM(25, 16)) == EDIT_HANDLED);
+        drawScreenshotEdit(preview, selection);
+        CHECK(GetPixel(preview, 30, 16) != 0);
+        CHECK(screenshotEditMessage(window, WM_KEYDOWN, VK_ESCAPE, 0) == EDIT_HANDLED);
+        CHECK(screenshotEditMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(25, 16)) == EDIT_HANDLED);
+        drawScreenshotEdit(preview, selection);
+        CHECK(selected.kind == SHOT_MOSAIC && GetPixel(preview, 30, 16) == 0);
+        CHECK(screenshotEditMessage(window, WM_KEYDOWN, VK_ESCAPE, 0) == EDIT_HANDLED);
+        drawScreenshotEdit(preview, selection);
+        CHECK(selected.kind == SHOT_NONE && canUndo && GetPixel(preview, 18, 35) == arrow);
+        CHECK(screenshotEditMessage(window, WM_KEYDOWN, VK_ESCAPE, 0) == EDIT_DESELECT);
         CHECK(screenshotEditMessage(window, WM_COMMAND, SHOT_UNDO, 0) == EDIT_HANDLED);
         drawScreenshotEdit(preview, area);
         CHECK(!canUndo && GetPixel(preview, 18, 35) == RGB(255, 255, 255));
@@ -192,7 +356,10 @@ int main(int argc, char **argv) {
     CHECK(argc == 2);
     if (!strcmp(argv[1], "selection")) testSelection();
     else if (!strcmp(argv[1], "recording_size")) testRecordingSize();
-    else if (!strcmp(argv[1], "editor")) testEditor(SHOT_UNDO);
+    else if (!strcmp(argv[1], "editor")) {
+        testEditor(SHOT_UNDO);
+        testText();
+    }
     else if (!strcmp(argv[1], "recording_stop")) testRecordingStop();
     else if (!strcmp(argv[1], "tooltip")) testTooltip();
     else if (!strcmp(argv[1], "recording_cleanup")) testRecordingCleanup();

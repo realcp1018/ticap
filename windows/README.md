@@ -23,7 +23,7 @@ Both capture modes use the same frozen desktop bitmap. Draw the shade, border, a
 
 During a drag, `invalidateDrag` marks the strips swept by the moving edges, including the previous border. A diagonal drag can leave an L-shaped update region. Keep the clip region supplied by `BeginPaint` intact when copying pixels. `drawPreview` excludes the selection before painting the shade so the interior never goes through a black or dimmed frame.
 
-`lockSelection` starts recordings immediately. For screenshots it keeps the desktop frozen until confirmation. Undo replays the remaining gestures on a single selection-sized bitmap. The first Escape discards the edits and returns to selection. Only confirmation transfers a bitmap to the clipboard.
+`lockSelection` starts recordings immediately. For screenshots it keeps the desktop frozen until confirmation. Undo replays the remaining gestures on a single selection-sized bitmap. Escape cancels a gesture in progress first. Otherwise it deselects the active tool, committing any live text in the same step. Only confirmation transfers a bitmap to the clipboard.
 
 ## Recording and thread ownership
 

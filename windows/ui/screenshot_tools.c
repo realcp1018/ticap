@@ -24,7 +24,8 @@ static Row mainRow, options;
 static HMONITOR toolDisplay;
 static int dpi, active, brush, grain, line, fontSize, color;
 static BOOL oval, canUndo, above;
-static POINT grip;
+static POINT grip, gripStart;
+static const int fontSizes[] = {16, 24, 36};
 static const COLORREF palette[] = {
     RGB(255, 74, 80), RGB(255, 200, 51), RGB(35, 168, 255), RGB(255, 255, 255), RGB(0, 0, 0)
 };
@@ -36,7 +37,7 @@ static int px(int value) {
 
 // Convert the current palette choices into a drawing style.
 ShotTool screenshotTool(void) {
-    const int brushes[] = {16, 32, 52}, grains[] = {5, 10, 16}, lines[] = {2, 4, 7}, fonts[] = {16, 24, 36};
+    const int brushes[] = {16, 32, 52}, grains[] = {5, 10, 16}, lines[] = {2, 4, 7};
     ShotTool tool = {.color = palette[color]};
     if (active == MOSAIC) {
         tool.kind = SHOT_MOSAIC;
@@ -47,9 +48,20 @@ ShotTool screenshotTool(void) {
         tool.size = px(lines[line]);
     } else if (active == LETTER) {
         tool.kind = SHOT_TEXT;
-        tool.size = px(fonts[fontSize]);
+        tool.size = px(fontSizes[fontSize]);
     }
     return tool;
+}
+
+// Reflect the selected annotation's color and size when reopening it.
+void selectScreenshotText(ShotTool tool) {
+    for (int i = 0; i < ARRAYSIZE(palette); ++i)
+        if (palette[i] == tool.color)
+            color = i;
+    for (int i = 0; i < ARRAYSIZE(fontSizes); ++i)
+        if (abs(px(fontSizes[i]) - tool.size) < abs(px(fontSizes[fontSize]) - tool.size))
+            fontSize = i;
+    InvalidateRect(options.hwnd, NULL, FALSE);
 }
 
 // Build a row in logical units. Gaps separate related groups.
@@ -324,6 +336,15 @@ static void chooseButton(int id) {
     SendMessageW(parent, WM_COMMAND, SHOT_TOOL_CHANGED, 0);
 }
 
+// Escape is equivalent to clicking the highlighted tool again.
+BOOL deselectScreenshotTool(void) {
+    if (!active)
+        return FALSE;
+    chooseButton(active);
+    SetCursor(LoadCursorW(NULL, IDC_ARROW));
+    return TRUE;
+}
+
 // Process hover, grip dragging and clicks in either toolbar row.
 static LRESULT CALLBACK rowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Row *row = hwnd == options.hwnd ? &options : &mainRow;
@@ -362,12 +383,21 @@ static LRESULT CALLBACK rowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SendMessageW(row->tips, TTM_POP, 0, 0);
             if (hit == GRIP) {
                 grip = (POINT){MulDiv(p.x, 96, dpi), MulDiv(p.y, 96, dpi)};
+                gripStart = (POINT){0};
+                ClientToScreen(hwnd, &gripStart);
                 SetCapture(hwnd);
             } else
                 chooseButton(hit);
         }
         return 0;
     }
+    case WM_CANCELMODE:
+        if (GetCapture() == hwnd) {
+            ReleaseCapture();
+            ToolbarRect work = displayWork(MonitorFromPoint(gripStart, MONITOR_DEFAULTTONEAREST));
+            placeRows(work, (ToolbarPoint){gripStart.x, gripStart.y});
+        }
+        return 0;
     case WM_LBUTTONUP:
         if (GetCapture() == hwnd)
             ReleaseCapture();

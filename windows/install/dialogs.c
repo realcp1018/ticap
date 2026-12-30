@@ -1,6 +1,5 @@
 #include "dialogs.h"
 #include "install.h"
-#include "app_messages.h"
 #include "language.h"
 #include "resources/resource.h"
 #include "settings/settings.h"
@@ -65,26 +64,12 @@ const WCHAR *pendingInstallation(void) {
     return launchAfterInstall;
 }
 
-// Use the existing shutdown request so earlier builds can refuse while capturing.
-static BOOL stopInstalled(void) {
-    HWND hwnd = FindWindowW(L"TiCap", L"TiCap");
-    DWORD pid = 0;
-    DWORD_PTR accepted = 0;
-    if (hwnd) GetWindowThreadProcessId(hwnd, &pid);
-    HANDLE process = pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : NULL;
-    BOOL stopped = process &&
-        SendMessageTimeoutW(hwnd, QUIT_FOR_UNINSTALL, 0, 0, SMTO_ABORTIFHUNG, 3000, &accepted) &&
-        accepted && WaitForSingleObject(process, 5000) == WAIT_OBJECT_0;
-    if (process) CloseHandle(process);
-    return stopped;
-}
-
 // Return IDOK to replace the old copy, IDCANCEL to use it, or -1 if busy.
 int confirmUpdate(BOOL running, const WCHAR *version) {
     BOOL capturing = running && (FindWindowW(L"TiCapSelection", L"TiCap") || FindWindowW(L"TiCapRecordBar", L"TiCap"));
     BOOL confirmed = !capturing &&
         DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_UPDATE), NULL, updateProc, (LPARAM)version) == IDOK;
-    if (capturing || (confirmed && running && !stopInstalled())) {
+    if (capturing || (confirmed && running && !stopInstalled(NULL))) {
         MessageBoxW(NULL, UI("请先完成截图或录屏并关闭设置窗口，再重新打开新版 TiCap。",
                               "Finish any capture and close Settings, then open the new TiCap again."),
                     L"TiCap", MB_ICONWARNING);
@@ -99,7 +84,7 @@ int confirmUninstall(const WCHAR *target, BOOL running) {
     if (DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_UNINSTALL), NULL, uninstallProc,
                         (LPARAM)&keepSettings) != IDOK)
         return 0;
-    if (running && !stopInstalled()) {
+    if (running && !stopInstalled(NULL)) {
         MessageBoxW(NULL, UI("请先完成截图或录屏，关闭设置窗口并从托盘退出 TiCap 后再卸载。",
                               "Finish any capture, close Settings and quit TiCap from the tray before uninstalling."),
                     L"TiCap", MB_ICONWARNING);

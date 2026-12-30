@@ -55,4 +55,6 @@ The MSI installs for the current user under `%LOCALAPPDATA%\TiCap (MSI)` or `%LO
 
 Interactive installation lets the user choose a desktop shortcut, startup at sign-in and launch after installation. An upgrade shows the two app versions and preserves the existing desktop and Startup folder shortcuts. Silent installation skips the prompts and never launches TiCap. Uninstall removes the MSI shortcuts and registration and deletes the installation directory if empty. The EXE's Run entry is independent.
 
-To verify an upgrade, keep an earlier development MSI in another folder. With no development MSI installed, run `.\tests\msi.ps1 -PreviousMsi <path-to-older-msi>`. The test installs both development packages in order, checks their registrations and shortcuts, and uninstalls the test copy without starting TiCap.
+Uninstall asks only the MSI executable at the target path to exit. If a capture or the Settings window is open, the uninstall stops before removing any files.
+
+To verify an upgrade, keep an earlier development MSI in another folder. With no development MSI installed, run `.\tests\msi.ps1 -PreviousMsi <path-to-older-msi>`. The test installs both development packages in order, checks their registrations and shortcuts, and uninstalls the test copy. Add `-Running` to start the upgraded app in the tray and verify it exits during uninstall.

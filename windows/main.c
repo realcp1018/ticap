@@ -12,7 +12,7 @@
 #include "ui/tray.h"
 
 DWORD useEnglish;
-static BOOL installed;
+static BOOL installed, msi;
 
 // Route notifications, dragging and button interactions on the UI thread.
 static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -33,7 +33,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         return 0;
     case QUIT_FOR_UNINSTALL:
-        if (!installed || recordingActive() || desktopSelectionActive() || settingsWindow() || !IsWindowEnabled(hwnd))
+        if (!(wp ? msi : installed) || recordingActive() || desktopSelectionActive() || settingsWindow() || !IsWindowEnabled(hwnd))
             return FALSE;
         return DestroyWindow(hwnd);
     case TRAY_MESSAGE: {
@@ -126,7 +126,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
                      NULL, &useEnglish, &languageSize) != ERROR_SUCCESS)
         useEnglish = PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_CHINESE;
     WCHAR target[MAX_PATH];
-    BOOL msi = isMsiInstallation();
+    msi = isMsiInstallation();
     BOOL found = !msi && findInstallation(target, &installed);
     if (!lstrcmpW(args, L"--uninstall")) {
         int result = installed ? confirmUninstall(target, running) : 1;

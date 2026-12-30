@@ -61,7 +61,7 @@ if(WIN32)
         PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/ticap_version.h")
     target_include_directories(ticap PRIVATE windows "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(ticap PRIVATE shell32 user32 gdi32 comctl32 advapi32 version dwmapi msimg32 ole32 mfplat mfreadwrite mfuuid delayimp)
-    # Windows Installer owns the UI. The embedded actions only supply MSI properties.
+    # Windows Installer owns the UI and embeds the per-user setup actions.
     add_library(ticap_msi MODULE windows/msi/actions.c windows/install/install.c)
     set_target_properties(ticap_msi PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
                           RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")

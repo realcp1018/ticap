@@ -7,13 +7,40 @@
 
 DWORD useEnglish;
 
-// Populate Windows Installer's native controls without opening a separate window.
-__declspec(dllexport) UINT __stdcall PrepareWizard(MSIHANDLE session) {
+// Read the same language preference in interactive and silent installer actions.
+static void loadLanguage(void) {
     DWORD bytes = sizeof(useEnglish);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\TiCap", L"English", RRF_RT_REG_DWORD,
                      NULL, &useEnglish, &bytes) != ERROR_SUCCESS)
         useEnglish = PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_CHINESE;
+}
 
+// Report a blocked operation through Windows Installer, including its silent log.
+static UINT cancelSetup(MSIHANDLE session, const WCHAR *message) {
+    MSIHANDLE record = MsiCreateRecord(0);
+    MsiRecordSetStringW(record, 0, message);
+    MsiProcessMessage(session, INSTALLMESSAGE_ERROR, record);
+    MsiCloseHandle(record);
+    return ERROR_INSTALL_USEREXIT;
+}
+
+// Close the registered MSI copy before Windows Installer checks for locked files.
+__declspec(dllexport) UINT __stdcall StopTiCap(MSIHANDLE session) {
+    WCHAR path[MAX_PATH];
+    DWORD length = ARRAYSIZE(path);
+    if (MsiGetTargetPathW(session, L"InstallFolder", path, &length) != ERROR_SUCCESS ||
+        FAILED(StringCchCatW(path, ARRAYSIZE(path), L"ticap.exe")))
+        return ERROR_INSTALL_FAILURE;
+    if (stopInstalled(path))
+        return ERROR_SUCCESS;
+    loadLanguage();
+    return cancelSetup(session, UI("请先完成截图或录屏，关闭设置窗口并退出 TiCap 后再卸载。",
+                                   "Finish any capture, close Settings and quit TiCap before uninstalling."));
+}
+
+// Populate Windows Installer's native controls without opening a separate window.
+__declspec(dllexport) UINT __stdcall PrepareWizard(MSIHANDLE session) {
+    loadLanguage();
     WCHAR previous[39], version[32] = L"";
     DWORD length = ARRAYSIZE(previous);
     if (MsiGetPropertyW(session, L"WIX_UPGRADE_DETECTED", previous, &length) != ERROR_SUCCESS)
@@ -21,7 +48,7 @@ __declspec(dllexport) UINT __stdcall PrepareWizard(MSIHANDLE session) {
     BOOL upgrade = length != 0;
     if (upgrade) {
         WCHAR target[MAX_PATH], name[64];
-        bytes = sizeof(target);
+        DWORD bytes = sizeof(target);
         length = ARRAYSIZE(name);
         if (MsiGetPropertyW(session, L"ProductName", name, &length) == ERROR_SUCCESS &&
             RegGetValueW(HKEY_CURRENT_USER, L"Software\\TiCap.MSI", name, RRF_RT_REG_SZ,

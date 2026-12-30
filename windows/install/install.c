@@ -4,6 +4,7 @@
 #include <shlobj.h>
 #include <strsafe.h>
 #include "install.h"
+#include "app_messages.h"
 #include "language.h"
 #include "ticap_version.h"
 
@@ -51,6 +52,31 @@ BOOL findInstallation(WCHAR target[MAX_PATH], BOOL *current) {
     WCHAR source[MAX_PATH];
     *current = currentExecutable(source) && !lstrcmpiW(source, target);
     return TRUE;
+}
+
+// Wait for a normal exit. An unrelated running copy does not block MSI removal.
+BOOL stopInstalled(const WCHAR *msiTarget) {
+    HWND hwnd = FindWindowW(L"TiCap", L"TiCap");
+    if (!hwnd)
+        return msiTarget != NULL;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    HANDLE process = pid ? OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
+    if (!process)
+        return FALSE;
+    DWORD_PTR accepted = 0;
+    WCHAR path[MAX_PATH];
+    DWORD length = ARRAYSIZE(path);
+    BOOL stopped = FALSE;
+    if (!msiTarget || QueryFullProcessImageNameW(process, 0, path, &length)) {
+        if (msiTarget && lstrcmpiW(path, msiTarget))
+            stopped = TRUE;
+        else
+            stopped = SendMessageTimeoutW(hwnd, QUIT_FOR_UNINSTALL, msiTarget != NULL, 0, SMTO_ABORTIFHUNG,
+                                          3000, &accepted) && accepted && WaitForSingleObject(process, 5000) == WAIT_OBJECT_0;
+    }
+    CloseHandle(process);
+    return stopped;
 }
 
 // Compare X.Y.Z numerically only when both copies are releases.

@@ -7,6 +7,9 @@ BOOL isMsiInstallation(void);
 // Locate the per-user executable and report whether it is the running copy.
 BOOL findInstallation(WCHAR target[MAX_PATH], BOOL *current);
 
+// Ask the installed app to exit, restricting MSI requests to the specified path.
+BOOL stopInstalled(const WCHAR *msiTarget);
+
 // Compare the embedded versions and build times of the downloaded and installed copies.
 BOOL updateAvailable(const WCHAR *target, WCHAR version[32]);
 

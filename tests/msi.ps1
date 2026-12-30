@@ -1,5 +1,5 @@
-# Exercise two local, per-user development packages without launching the application.
-param([Parameter(Mandatory)][string]$PreviousMsi)
+# Exercise two local, per-user development packages, optionally uninstalling a live tray instance.
+param([Parameter(Mandatory)][string]$PreviousMsi, [switch]$Running)
 
 $ErrorActionPreference = 'Stop'
 $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -11,16 +11,20 @@ $startup = Join-Path ([Environment]::GetFolderPath('Startup')) "$name.lnk"
 $registration = 'HKCU:\Software\TiCap.MSI'
 $upgrade = '{BFD59EF6-DD04-42DF-9FFA-4D41F5133D72}'
 $build = Get-Item -LiteralPath "$PSScriptRoot\..\bin"
+$app = $null
 
 # Check only the development MSI's registration and files, including its optional Startup link.
 function Test-TiCapDevMsiPresent {
     return @($installer.RelatedProducts($upgrade)).Count -or (Test-Path -LiteralPath $folder) -or
         (Test-Path -LiteralPath $menu) -or (Test-Path -LiteralPath $startup) -or
-        (Get-ItemPropertyValue -LiteralPath $registration -Name $name -ErrorAction SilentlyContinue)
+        (Get-ItemProperty -LiteralPath $registration -ErrorAction SilentlyContinue).$name
 }
 
 if (Test-TiCapDevMsiPresent) {
     throw 'Remove the existing TiCap Dev MSI before running this test.'
+}
+if ($Running -and (Get-Process -Name ticap -ErrorAction SilentlyContinue)) {
+    throw 'Quit TiCap before testing a running MSI installation.'
 }
 
 $packages = foreach ($path in $PreviousMsi, "$build\ticap-x64.msi") {
@@ -43,7 +47,7 @@ try {
         $process = Start-Process msiexec.exe -ArgumentList "/i `"$($package.Path)`" /qn /norestart" -WindowStyle Hidden -Wait -PassThru
         if ($process.ExitCode) { throw "MSI installation failed with $($process.ExitCode)." }
         if ($installer.ProductState($package.ProductCode) -ne 5 -or
-            $installer.ProductInfo($package.ProductCode, 'ProductName') -ne $name -or
+            $installer.ProductInfo($package.ProductCode, 'InstalledProductName') -ne $name -or
             (Get-ItemPropertyValue -LiteralPath $registration -Name $name) -ne $exe -or
             (New-Object -ComObject WScript.Shell).CreateShortcut($menu).TargetPath -ne $exe -or
             !(Test-Path -LiteralPath $exe)) { throw 'Unexpected MSI registration or Start menu target.' }
@@ -56,6 +60,10 @@ try {
     }
     if (![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($exe),
             [IO.File]::ReadAllBytes("$build\ticap.exe"))) { throw 'Installed EXE differs from the build.' }
+    if ($Running) {
+        $app = Start-Process -FilePath $exe -ArgumentList '--tray' -WindowStyle Hidden -PassThru
+        if (!$app.WaitForInputIdle(5000) -or $app.HasExited) { throw 'MSI tray instance did not start.' }
+    }
 } finally {
     foreach ($package in $packages) {
         if ($installer.ProductState($package.ProductCode) -eq 5) {
@@ -64,6 +72,7 @@ try {
         }
     }
 }
+if ($app -and !$app.WaitForExit(1000)) { throw 'Uninstall left the MSI process running.' }
 if (Test-TiCapDevMsiPresent) {
     throw 'Uninstall left files or registration behind.'
 }

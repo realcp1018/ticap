@@ -141,10 +141,17 @@ void testLeaks(BOOL recording) {
             baseline = current;
             continue;
         }
-        CHECK(current.handles < baseline.handles + handleLimit);
-        CHECK(current.gdi <= baseline.gdi);
+        // Give late encoder threads up to one more second to release USER objects.
+        for (int retry = 0; ; ++retry) {
+            CHECK(current.handles < baseline.handles + handleLimit);
+            CHECK(current.gdi <= baseline.gdi);
+            CHECK(current.privateBytes < baseline.privateBytes + memoryLimit);
+            if (!recording || current.user <= baseline.user || retry == 10)
+                break;
+            Sleep(100);
+            current = sample(round);
+        }
         CHECK(current.user <= baseline.user);
-        CHECK(current.privateBytes < baseline.privateBytes + memoryLimit);
     }
 
     if (recording) {

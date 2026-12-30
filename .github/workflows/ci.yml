@@ -65,5 +65,5 @@ jobs:
       - name: Check macOS app bundle
         run: |
           plutil -lint bin/TiCap.app/Contents/Info.plist
-          lipo -verify_arch arm64 x86_64 bin/TiCap.app/Contents/MacOS/TiCap
+          lipo bin/TiCap.app/Contents/MacOS/TiCap -verify_arch arm64 x86_64
           codesign --verify --strict bin/TiCap.app

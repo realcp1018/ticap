@@ -5,6 +5,26 @@
 
 TCEditor *testEditor(BOOL copy);
 
+@interface TCSyntheticStream : NSObject
+@end
+
+@implementation TCSyntheticStream
+// Accept the recorder's normal teardown without registering a real screen output.
+- (BOOL)removeStreamOutput:(id<SCStreamOutput>)output type:(SCStreamOutputType)type error:(NSError **)error {
+    CHECK(output && type == SCStreamOutputTypeScreen);
+    return YES;
+}
+
+// Synthetic frames have no system capture session to stop.
+- (void)stopCaptureWithCompletionHandler:(void (^)(NSError *))completion {
+    if (completion)
+        completion(nil);
+}
+@end
+
+// Give the simulated callbacks a non-null stream identity without requesting screen access.
+SCStream *testStream(void) { return (id)[TCSyntheticStream new]; }
+
 @interface TCRecorder (SyntheticCapture)
 - (void)enqueueFrame:(int)index;
 @end
@@ -22,6 +42,7 @@ TCEditor *testEditor(BOOL copy);
         }
         if (!index) {
             TCFeed *feed = [TCFeed new];
+            feed.stream = testStream();
             feed.destination = (CGRect){CGPointZero, self->_size};
             [self->_feeds addObject:feed];
         }
@@ -40,7 +61,7 @@ TCEditor *testEditor(BOOL copy);
         CMSampleTimingInfo time = {CMTimeMake(1, RECORDING_FPS), CMTimeMake(index, RECORDING_FPS), kCMTimeInvalid};
         CMSampleBufferRef sample = NULL;
         CHECK(CMSampleBufferCreateReadyWithImageBuffer(NULL, pixels, format, &time, &sample) == noErr);
-        [self stream:nil didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
+        [self stream:self->_feeds.firstObject.stream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
         CFRelease(sample);
         CFRelease(format);
         CVPixelBufferRelease(pixels);

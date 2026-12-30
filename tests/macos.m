@@ -9,6 +9,7 @@
 #include "check.h"
 
 void testLeaks(BOOL recording);
+SCStream *testStream(void);
 @class TCMark;
 
 // Send real toolbar commands without opening the floating panels.
@@ -463,10 +464,8 @@ static void testRecordingStop(void) {
             done = YES;
         };
         [recorder start:@[] area:NSMakeRect(0, 0, scenario == tooSmall ? 15 : 64, 64) folder:folder];
-        if (scenario == interrupted) {
-            SCStream *stream = nil;
-            [recorder stream:stream didStopWithError:interruption];
-        }
+        if (scenario == interrupted)
+            [recorder stream:testStream() didStopWithError:interruption];
         [recorder stop];
         CHECK(recorder.stopping);
         while (!done)

@@ -59,21 +59,25 @@ static void recordOnce(HWND owner) {
     CHECK(CreateDirectoryW(folder, NULL));
     handleRecordingMessage(owner, RECORD_START, 0, (LPARAM)&area);
     CHECK(recordingActive());
-    BOOL stopped = FALSE;
+    HANDLE worker = NULL;
     while (recordingActive()) {
         MSG msg;
         CHECK(GetMessageW(&msg, owner, 0, 0) > 0);
         if (msg.message == WM_COMMAND && msg.wParam == RECORD) {
+            worker = OpenThread(SYNCHRONIZE, FALSE, (DWORD)msg.lParam);
             stopRecording(discard ? DISCARD_RECORDING : RECORD);
             if (discard)
                 stopRecording(RECORD);
-            stopped = TRUE;
         } else if (msg.message == RECORD_READY || msg.message == RECORD_DONE) {
             handleRecordingMessage(owner, msg.message, msg.wParam, msg.lParam);
         }
     }
     CHECK(RemoveDirectoryW(folder));
-    CHECK(stopped);
+    // RECORD_DONE can precede release of the worker's USER objects at thread exit.
+    CHECK(worker);
+    DWORD wait = WaitForSingleObject(worker, 3000);
+    CHECK(CloseHandle(worker));
+    CHECK(wait == WAIT_OBJECT_0);
 }
 
 typedef struct {
@@ -133,7 +137,7 @@ void testLeaks(BOOL recording) {
         int round = i - warmup;
         if (round < 0 || round % batch)
             continue;
-        // RECORD_DONE can arrive before the worker and encoder threads have exited.
+        // Media Foundation may still be cleaning up its own encoder threads.
         if (recording)
             Sleep(150);
         Resources current = sample(round);

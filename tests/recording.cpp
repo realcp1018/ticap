@@ -5,11 +5,11 @@
 
 extern "C" HWND recordingWindow;
 
-// Each recording has its own worker. Request a normal stop on its fourth synthetic frame.
+// Identify the worker when requesting a normal stop on its fourth synthetic frame.
 static BOOL testStretchBlt(HDC dc, int x, int y, int w, int h, HDC, int, int, int, int, DWORD) {
     static thread_local int frames;
     return PatBlt(dc, x, y, w, h, frames % 2 ? WHITENESS : BLACKNESS) &&
-           (++frames != 4 || PostMessageW(recordingWindow, WM_COMMAND, RECORD, 0));
+           (++frames != 4 || PostMessageW(recordingWindow, WM_COMMAND, RECORD, GetCurrentThreadId()));
 }
 
 // Exercise cursor drawing at a fixed point without querying the user's cursor.

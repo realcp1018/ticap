@@ -11,7 +11,7 @@
 
 TiCap copies each screenshot or recording by default. **Switch back to your chat and press `Ctrl+V` to paste it.**
 
-![TiCap's screenshot toolbar and a sample boarding pass with the passenger name pixelated and a red arrow pointing to the circled gate](docs/images/screenshot.png)
+![TiCap's screenshot toolbar with separate rectangle and ellipse buttons and the arrow tool selected. On a sample boarding pass, the passenger name is pixelated and a red arrow points to the circled gate B12.](docs/images/screenshot.png)
 
 ## Getting started
 
@@ -30,7 +30,7 @@ Download either Windows x64 package from [Releases](https://github.com/realcp101
 
 Drag the cat to move the toolbar. Right-click the toolbar to hide it or choose **Restore default position**.
 
-- **Take a screenshot** by clicking the camera and dragging to select an area. Drag the green handles to resize the selection. You can circle a detail, draw an arrow, add a note, or pixelate text. Click the check mark to copy the image.
+- **Take a screenshot** by clicking the camera and dragging to select an area. Drag the green handles to resize the selection. Choose **Rectangle**, **Ellipse**, or **Arrow** on the toolbar. Set the line width and color in the options bar, then drag to draw. You can also add text or pixelate sensitive details. Click the check mark to copy the screenshot.
 - **Record your screen** by clicking the round button on the right and dragging to select an area. Release the mouse to start. A blinking dashed border marks the recording area. Click the red square next to the timer to stop and save.
 - **Cancel a recording** by clicking × on the timer. Recording continues while you decide. Choose **Continue** to return to the timer or **Discard** to delete this recording and leave the clipboard unchanged.
 
@@ -47,16 +47,13 @@ TiCap saves recordings as MP4 files in `Videos\TiCap` by default. To change the 
 | Show or hide the toolbar | `Ctrl+Alt+H` |
 
 <details>
-<summary>Full screen, multiple displays, and editing</summary>
+<summary>Screenshot editing tips</summary>
 
-- Before dragging, press `Enter` to select the screen under your pointer or `Alt+Enter` to select all screens.
-- While editing a screenshot, press `Ctrl+Z` to undo. Hold `Shift` while drawing an arrow to snap it to 45° increments.
-- With the text tool selected, click existing text to edit it, drag its border to move it, or click the `×` in the upper-right corner to delete it.
-- While typing, press `Enter`, `Alt+Enter`, `Ctrl+Enter`, or `Shift+Enter` to start a new line. Click the checkmark to copy the screenshot.
-- With no text box open, press `Enter` to confirm the screenshot.
-- While typing, press `Esc` once to keep the text, close the text box, and deselect the text tool. Click a blank area instead to add another text box.
-- During input method composition, a drag, or a stroke, `Esc` cancels that action first.
-- If a tool is highlighted, `Esc` deselects it and keeps your annotations. With no tool selected, `Esc` clears the selection and annotations. Press it again to exit.
+- Hold `Shift` while drawing an arrow to snap it to 45° increments.
+- With the text tool selected, click existing text to edit it or drag its border to move it. Click a blank spot inside the selection to add another text box.
+- While typing, `Enter`, `Shift+Enter`, `Ctrl+Enter`, and `Alt+Enter` all start a new line. Press `Esc` to keep the text and exit the text tool.
+- If you’re dragging, drawing, or composing text with an input method, `Esc` cancels that action first.
+- With a tool selected, `Esc` deselects it and keeps your annotations. With no tool selected, `Esc` clears the selection and annotations so you can select a new area.
 
 </details>
 

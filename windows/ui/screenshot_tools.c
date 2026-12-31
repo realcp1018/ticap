@@ -7,10 +7,10 @@
 #include <windowsx.h>
 
 enum {
-    GRIP = 1, MOSAIC, SHAPE, ARROW, LETTER, UNDO, CANCEL_SHOT, COPY_SHOT,
-    BOX, OVAL, SIZE_FIRST, GRAIN_FIRST = SIZE_FIRST + 3, COLOR_FIRST = GRAIN_FIRST + 3
+    GRIP = 1, MOSAIC, BOX, OVAL, ARROW, LETTER, UNDO, CANCEL_SHOT, COPY_SHOT,
+    SIZE_FIRST, GRAIN_FIRST = SIZE_FIRST + 3, COLOR_FIRST = GRAIN_FIRST + 3
 };
-enum { MAIN_WIDTH = 302 };
+enum { MAIN_WIDTH = 338 };
 typedef struct {
     int id, left, width;
     WCHAR *tip;
@@ -23,7 +23,7 @@ typedef struct {
 static Row mainRow, options;
 static HMONITOR toolDisplay;
 static int dpi, active, brush, grain, line, fontSize, color;
-static BOOL oval, canUndo, above;
+static BOOL canUndo, above;
 static POINT grip, gripStart;
 static const int fontSizes[] = {16, 24, 36};
 static const COLORREF palette[] = {
@@ -43,8 +43,8 @@ ShotTool screenshotTool(void) {
         tool.kind = SHOT_MOSAIC;
         tool.size = px(brushes[brush]);
         tool.grain = px(grains[grain]);
-    } else if (active == SHAPE || active == ARROW) {
-        tool.kind = active == ARROW ? SHOT_ARROW : oval ? SHOT_ELLIPSE : SHOT_RECT;
+    } else if (active == BOX || active == OVAL || active == ARROW) {
+        tool.kind = active == ARROW ? SHOT_ARROW : active == OVAL ? SHOT_ELLIPSE : SHOT_RECT;
         tool.size = px(lines[line]);
     } else if (active == LETTER) {
         tool.kind = SHOT_TEXT;
@@ -77,7 +77,8 @@ static void layoutRow(Row *row) {
     if (row == &mainRow) {
         addButton(row, GRIP, 22, UI("移动工具栏", "Move toolbar"));
         addButton(row, MOSAIC, 36, UI("马赛克", "Mosaic"));
-        addButton(row, SHAPE, 36, UI("圈出重点", "Highlight Area"));
+        addButton(row, BOX, 36, UI("矩形", "Rectangle"));
+        addButton(row, OVAL, 36, UI("椭圆", "Ellipse"));
         addButton(row, ARROW, 36, UI("箭头", "Arrow"));
         addButton(row, LETTER, 36, UI("添加文字", "Add text"));
         row->width += 8;
@@ -86,15 +87,10 @@ static void layoutRow(Row *row) {
         addButton(row, CANCEL_SHOT, 36, UI("取消截图", "Cancel screenshot"));
         addButton(row, COPY_SHOT, 36, UI("完成并复制 (Enter)", "Copy screenshot (Enter)"));
     } else {
-        if (active == SHAPE) {
-            addButton(row, BOX, 26, UI("矩形", "Rectangle"));
-            addButton(row, OVAL, 26, UI("椭圆", "Ellipse"));
-            row->width += 8;
-        }
         WCHAR *brushes[] = {UI("小笔刷", "Small brush"), UI("中笔刷", "Medium brush"), UI("大笔刷", "Large brush")};
         WCHAR *lines[] = {UI("细线", "Thin"), UI("中线", "Medium"), UI("粗线", "Thick")};
         WCHAR *fonts[] = {UI("小号文字", "Small text"), UI("中号文字", "Medium text"), UI("大号文字", "Large text")};
-        BOOL stroke = active == SHAPE || active == ARROW;
+        BOOL stroke = active == BOX || active == OVAL || active == ARROW;
         for (int i = 0; i < 3; ++i)
             addButton(row, SIZE_FIRST + i, stroke ? 24 : 32,
                       active == MOSAIC ? brushes[i] : stroke ? lines[i] : fonts[i]);
@@ -135,8 +131,6 @@ static BOOL checked(int id) {
         return id == GRAIN_FIRST + grain;
     if (id >= SIZE_FIRST)
         return id == SIZE_FIRST + (active == LETTER ? fontSize : active == MOSAIC ? brush : line);
-    if (id == BOX || id == OVAL)
-        return id == (oval ? OVAL : BOX);
     return id == active;
 }
 
@@ -165,9 +159,6 @@ static void drawButton(HDC dc, Button b, BOOL hover) {
         for (int j = -6; j <= 6; j += 6)
             for (int i = -3; i <= 3; i += 6)
                 Ellipse(dc, x + i - 1, y + j - 1, x + i + 2, y + j + 2);
-    } else if (id == ARROW) {
-        POINT arrow[] = {{x-9,y+8}, {x,y-4}, {x-6,y-5}, {x+9,y-9}, {x+5,y+6}, {x+4,y}, {x-8,y+9}};
-        Polygon(dc, arrow, ARRAYSIZE(arrow));
     } else if (id >= COLOR_FIRST) {
         if (selected)
             Ellipse(dc, x - 9, y - 9, x + 9, y + 9);
@@ -192,13 +183,15 @@ static void drawButton(HDC dc, Button b, BOOL hover) {
         HPEN pen = CreatePen(PS_SOLID, 2, ink);
         HGDIOBJ old = SelectObject(dc, pen);
         SelectObject(dc, GetStockObject(NULL_BRUSH));
-        if (id == SHAPE) {
-            Rectangle(dc, x - 9, y - 8, x + 4, y + 4);
-            Ellipse(dc, x - 3, y - 3, x + 10, y + 10);
-        } else if (id == BOX) {
-            Rectangle(dc, x - 7, y - 6, x + 7, y + 6);
+        if (id == BOX) {
+            Rectangle(dc, x - 9, y - 7, x + 9, y + 7);
         } else if (id == OVAL) {
-            Ellipse(dc, x - 7, y - 6, x + 7, y + 6);
+            Ellipse(dc, x - 8, y - 8, x + 8, y + 8);
+        } else if (id == ARROW) {
+            POINT head[] = {{x-2,y-6}, {x+8,y-8}, {x+6,y+2}};
+            Polyline(dc, head, ARRAYSIZE(head));
+            MoveToEx(dc, x - 8, y + 8, NULL);
+            LineTo(dc, x + 8, y - 8);
         } else if (id == LETTER || id >= SIZE_FIRST) {
             int h = id == LETTER ? 8 : 5 + 2 * (id - SIZE_FIRST);
             POINT top[] = {{x-h+1,y-h+3}, {x-h+1,y-h}, {x+h-1,y-h}, {x+h-1,y-h+3}};
@@ -305,8 +298,6 @@ static void chooseButton(int id) {
             layoutRow(&options);
         placeOptions(displayWork(toolDisplay));
         redrawBar(mainRow.hwnd);
-    } else if (id == BOX || id == OVAL) {
-        oval = id == OVAL;
     } else if (id >= COLOR_FIRST) {
         color = id - COLOR_FIRST;
     } else if (id >= GRAIN_FIRST) {
@@ -450,7 +441,7 @@ BOOL showScreenshotTools(HWND parent, RECT area) {
     }
     dpi = active = color = 0;
     brush = grain = line = fontSize = 1;
-    canUndo = oval = FALSE;
+    canUndo = FALSE;
     positionScreenshotTools(&area);
     return TRUE;
 }

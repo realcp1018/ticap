@@ -136,11 +136,16 @@ TCEditor *testEditor(BOOL copy) {
     TCEditor *editor = [[TCEditor alloc] initWithArea:display.frame displays:@[display]];
     editor.changed = ^{};
     editor.brushChanged = ^(CGFloat size) {};
-    [editor pressTool:TCShape];
+    [editor pressTool:TCRectangle];
     [editor mouseDown:NSMakePoint(28, 64) view:nil];
     [editor drag:NSMakePoint(-28, 8) shift:NO finished:YES];
-    CHECK(green(editor.image, 8, 36) < 200);
+    CHECK(green(editor.image, 8, 36) < 200 && green(editor.image, 8, 12) < 200);
     CHECK(green(editor.image, 29, 36) == 255 && green(editor.image, 30, 36) == 0);
+    [editor pressTool:TCEllipse];
+    [editor mouseDown:NSMakePoint(-20, 56) view:nil];
+    [editor drag:NSMakePoint(20, 16) shift:NO finished:YES];
+    CHECK(green(editor.image, 16, 36) < 200 && green(editor.image, 16, 20) == 255);
+    [editor undo];
     [editor pressTool:TCMosaic];
     [editor mouseDown:NSMakePoint(-6, 36) view:nil];
     NSImage *preview = TCBitmap(display.frame.size, 1, ^{ [editor drawInArea:display.frame window:nil]; });

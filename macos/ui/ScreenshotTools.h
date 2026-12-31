@@ -1,7 +1,9 @@
 #pragma once
 #import <AppKit/AppKit.h>
 
-typedef NS_ENUM(NSInteger, TCTool) { TCNone, TCMosaic, TCShape, TCArrow, TCText, TCUndo, TCCancel, TCCopy };
+typedef NS_ENUM(NSInteger, TCTool) {
+    TCNone, TCMosaic, TCRectangle, TCEllipse, TCArrow, TCText, TCUndo, TCCancel, TCCopy
+};
 
 NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, NSSize bounds);
 
@@ -14,7 +16,6 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
 @property(weak) id<TCScreenshotToolsDelegate> delegate;
 @property(readonly) TCTool tool;
 @property(readonly) CGFloat brush, grain, line, font;
-@property(readonly) BOOL oval;
 @property(readonly) NSColor *color;
 - (void)selectTool:(TCTool)tool;
 - (void)setTextColor:(NSColor *)color size:(CGFloat)size;

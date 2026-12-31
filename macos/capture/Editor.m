@@ -4,7 +4,6 @@
 
 @interface TCMark : NSObject
 @property TCTool kind;
-@property BOOL oval;
 @property CGFloat size, grain;
 @property(strong) NSColor *color;
 @property(strong) NSBezierPath *path;
@@ -49,8 +48,8 @@
         CGContextClip(dc);
         NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationNone;
         [self.pixels drawInRect:bounds];
-    } else if (self.kind == TCShape) {
-        NSBezierPath *path = self.oval ? [NSBezierPath bezierPathWithOvalInRect:self.rect] :
+    } else if (self.kind == TCRectangle || self.kind == TCEllipse) {
+        NSBezierPath *path = self.kind == TCEllipse ? [NSBezierPath bezierPathWithOvalInRect:self.rect] :
             [NSBezierPath bezierPathWithRect:self.rect];
         [self.color setStroke];
         path.lineWidth = self.size;
@@ -465,7 +464,6 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
     mark.crop = self.area;
     mark.size = self.tool == TCMosaic ? _tools.brush : _tools.line;
     mark.color = _tools.color;
-    mark.oval = _tools.oval;
     if (self.tool == TCMosaic) {
         mark.path = [NSBezierPath bezierPath];
         [mark.path moveToPoint:self.start];

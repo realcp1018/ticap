@@ -286,8 +286,14 @@ void testEditor(int command) {
     CHECK(screenshotEditMessage(window, WM_LBUTTONDOWN, 0, MAKELPARAM(56, 56)) == EDIT_HANDLED);
     CHECK(screenshotEditMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(8, 8)) == EDIT_HANDLED);
     drawScreenshotEdit(preview, area);
-    CHECK(canUndo && GetPixel(preview, 8, 32) == selected.color);
+    CHECK(canUndo && GetPixel(preview, 8, 32) == selected.color && GetPixel(preview, 8, 12) == selected.color);
     CHECK(GetPixel(preview, 29, 32) == RGB(255, 255, 255) && GetPixel(preview, 30, 32) == 0);
+    selected.kind = SHOT_ELLIPSE;
+    CHECK(screenshotEditMessage(window, WM_LBUTTONDOWN, 0, MAKELPARAM(16, 16)) == EDIT_HANDLED);
+    CHECK(screenshotEditMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(48, 48)) == EDIT_HANDLED);
+    drawScreenshotEdit(preview, area);
+    CHECK(GetPixel(preview, 16, 32) == selected.color && GetPixel(preview, 16, 20) == RGB(255, 255, 255));
+    CHECK(screenshotEditMessage(window, WM_COMMAND, SHOT_UNDO, 0) == EDIT_HANDLED);
     selected = (ShotTool){.kind = SHOT_MOSAIC, .size = 12, .grain = 8};
     CHECK(screenshotEditMessage(window, WM_LBUTTONDOWN, 0, MAKELPARAM(25, 32)) == EDIT_HANDLED);
     CHECK(screenshotEditMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(25, 32)) == EDIT_HANDLED);

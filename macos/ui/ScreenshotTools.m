@@ -10,7 +10,7 @@ static void highlightTool(NSButton *button, BOOL selected) {
     button.layer.backgroundColor = selected ? TCColor(BAR_SELECTED).CGColor : NULL;
 }
 
-// Use the same filled outline for the toolbar icon and the draggable annotation.
+// Build the filled arrow for the annotation preview and the final image.
 NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, NSSize bounds) {
     ArrowPoint points[ARROW_POINTS];
     int count = arrowOutline(points, (ArrowPoint){start.x, start.y}, (ArrowPoint){tip.x, tip.y},
@@ -27,7 +27,6 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
 
 @interface TCScreenshotTools () <NSWindowDelegate>
 @property CGFloat brush, grain, line, font;
-@property BOOL oval;
 @property(strong) NSColor *color;
 @property(strong) TCBarPanel *bar, *options;
 @end
@@ -65,15 +64,13 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
 // Update the active group and preserve the selected color across shape and text tools.
 - (void)option:(NSButton *)button {
     NSInteger tag = button.tag, index = tag % 10;
-    if (tag < 10)
-        self.oval = index == 1;
-    else if (tag < 20) {
+    if (tag < 20) {
         if (self.tool == TCMosaic)
             self.brush = (CGFloat[]){14, 26, 46}[index];
-        else if (self.tool == TCShape || self.tool == TCArrow)
-            self.line = (CGFloat[]){1, 3, 6}[index];
-        else
+        else if (self.tool == TCText)
             self.font = (CGFloat[]){15, 22, 32}[index];
+        else
+            self.line = (CGFloat[]){1, 3, 6}[index];
     } else if (tag < 30)
         self.grain = (CGFloat[]){5, 9, 16}[index];
     else
@@ -92,21 +89,13 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
         return;
     NSArray *colors = @[NSColor.systemRedColor, NSColor.systemYellowColor, NSColor.systemBlueColor,
                         NSColor.whiteColor, NSColor.blackColor];
-    NSInteger count = self.tool == TCShape ? 10 : self.tool == TCMosaic ? 6 : 8;
+    NSInteger count = self.tool == TCMosaic ? 6 : 8;
     self.options = TCBar(NSMakeSize(10 + 32 * count, TOOLBAR_HEIGHT), YES);
     self.options.level = self.bar.level;
     self.bar.otherRow = self.options;
     self.options.otherRow = self.bar;
     NSStackView *row = (NSStackView *)self.options.contentView;
-    if (self.tool == TCShape) {
-        for (NSInteger i = 0; i < 2; ++i) {
-            NSButton *b = TCButton(i ? @"circle" : @"rectangle",
-                i ? TCLabel(@"椭圆", @"Ellipse") : TCLabel(@"矩形", @"Rectangle"), self, @selector(option:), i);
-            highlightTool(b, i == self.oval);
-            [row addArrangedSubview:b];
-        }
-    }
-    BOOL stroke = self.tool == TCShape || self.tool == TCArrow;
+    BOOL stroke = self.tool == TCRectangle || self.tool == TCEllipse || self.tool == TCArrow;
     CGFloat value = self.tool == TCMosaic ? self.brush : stroke ? self.line : self.font;
     for (NSInteger i = 0; i < 3; ++i) {
         CGFloat size = self.tool == TCMosaic ? (CGFloat[]){14, 26, 46}[i] :
@@ -170,22 +159,30 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
 
 // Reserve both rows below the selection, then try above it or inside the work area.
 - (void)showForArea:(NSRect)area {
-    NSArray *symbols = @[@"square.grid.3x3.fill", @"square.on.circle", @"arrow.up.right", @"textformat",
+    NSArray *symbols = @[@"square.grid.3x3.fill", @"rectangle", @"circle", @"arrow.up.right", @"textformat",
                          @"arrow.uturn.backward", @"xmark", @"checkmark"];
     CGFloat width = 30 + 32 * symbols.count;
     self.bar = TCBar(NSMakeSize(width, TOOLBAR_HEIGHT), YES);
     self.bar.level = NSScreenSaverWindowLevel + 1;
     NSStackView *row = (NSStackView *)self.bar.contentView;
     [row addArrangedSubview:TCGrip(NO)];
-    NSArray *hints = @[TCLabel(@"马赛克", @"Mosaic"), TCLabel(@"圈出重点", @"Highlight Area"),
+    NSArray *hints = @[TCLabel(@"马赛克", @"Mosaic"), TCLabel(@"矩形", @"Rectangle"), TCLabel(@"椭圆", @"Ellipse"),
         TCLabel(@"箭头", @"Arrow"), TCLabel(@"文字", @"Text"), TCLabel(@"撤销 (⌘Z)", @"Undo (⌘Z)"),
         TCLabel(@"取消截图", @"Cancel screenshot"), TCLabel(@"复制 (Return)", @"Copy (Return)")];
     for (NSInteger i = 0; i < (NSInteger)symbols.count; ++i) {
         NSButton *b = TCButton(symbols[i], hints[i], self, @selector(press:), i + 1);
         if (b.tag == TCArrow) {
             NSImage *icon = [NSImage imageWithSize:NSMakeSize(20, 20) flipped:NO drawingHandler:^BOOL(NSRect rect) {
-                [NSColor.blackColor setFill];
-                [TCArrowPath(NSMakePoint(1, 1), NSMakePoint(19, 19), 3, NO, rect.size) fill];
+                NSBezierPath *arrow = [NSBezierPath bezierPath];
+                NSPoint head[] = {{8, 16}, {18, 18}, {16, 8}};
+                [arrow appendBezierPathWithPoints:head count:3];
+                [arrow moveToPoint:NSMakePoint(2, 2)];
+                [arrow lineToPoint:NSMakePoint(18, 18)];
+                arrow.lineWidth = 2;
+                arrow.lineCapStyle = NSLineCapStyleRound;
+                arrow.lineJoinStyle = NSLineJoinStyleRound;
+                [NSColor.blackColor setStroke];
+                [arrow stroke];
                 return YES;
             }];
             icon.template = YES;

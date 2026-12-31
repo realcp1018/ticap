@@ -55,6 +55,6 @@ Programs and Features lists the EXE installation as `TiCap` and the MSI as `TiCa
 
 Interactive installation lets the user choose a desktop shortcut, startup at sign-in and launch after installation. An upgrade shows the two app versions and preserves the existing desktop and Startup folder shortcuts. Silent installation skips the prompts and never launches TiCap. Uninstall removes the MSI shortcuts and registration and deletes the installation directory if empty. The EXE's Run entry is independent.
 
-Uninstall asks only the MSI executable at the target path to exit. If a capture or the Settings window is open, the uninstall stops before removing any files.
+On upgrade or uninstall, Windows Installer asks only the MSI executable at the target path to exit. If a screenshot or recording is in progress or Settings is open, the operation stops before any files are changed. Interactive upgrades restart TiCap on completion. Version 1.2.0 requires a manual exit from the tray before upgrading.
 
-To verify an upgrade, keep an earlier development MSI in another folder. With no TiCap installation, run `.\tests\msi.ps1 -PreviousMsi <path-to-older-msi>`. The test installs both development packages in order, checks their registrations and shortcuts, and uninstalls the test copy. Add `-Running` to start the upgraded app in the tray and verify it exits during uninstall.
+To verify an upgrade, keep an earlier development MSI in another folder. With no TiCap installation, run `.\tests\msi.ps1 -PreviousMsi <path-to-older-msi>`. The test installs both development packages in order, checks their registrations and shortcuts, and uninstalls the test copy. Add `-Running` to start each version in the tray and verify that it exits during upgrade and uninstall.

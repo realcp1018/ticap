@@ -63,4 +63,6 @@ Use the same installation method for updates. To switch between EXE and MSI, uni
 
 **EXE** users can download `ticap.exe` from [Releases](https://github.com/realcp1018/ticap/releases). If you have TiCap installed, open the new file and confirm the update. TiCap keeps your settings.
 
-**MSI** users can quit TiCap from the tray, run the newer `ticap-x64.msi`, check both versions and click **Update now**. To uninstall, search for TiCap under **Apps** in Windows Settings. Your preferences and recordings are kept.
+**MSI** users can double-click the new `ticap-x64.msi`, check both versions and click **Update now**. TiCap closes automatically and restarts after the update. If TiCap can't close, finish any screenshot or recording and close Settings before trying again. If you're upgrading from 1.2.0, quit TiCap from the system tray first.
+
+To uninstall the MSI version, search for TiCap under **Apps** in Windows Settings. Your preferences and recordings are kept.

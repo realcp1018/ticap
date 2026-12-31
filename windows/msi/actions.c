@@ -49,8 +49,8 @@ __declspec(dllexport) UINT __stdcall StopTiCap(MSIHANDLE session) {
     if (stopInstalled(path))
         return ERROR_SUCCESS;
     loadLanguage();
-    return cancelSetup(session, UI("请先完成截图或录屏，关闭设置窗口并退出 TiCap 后再卸载。",
-                                   "Finish any capture, close Settings and quit TiCap before uninstalling."));
+    return cancelSetup(session, UI("无法自动退出 TiCap。请先完成截图或录屏，关闭设置窗口后重试。若仍无法退出，请从托盘手动退出 TiCap。",
+                                   "TiCap couldn't close automatically. Finish any capture or recording, close Settings and try again. If the problem persists, quit TiCap from the system tray."));
 }
 
 // Populate Windows Installer's native controls without opening a separate window.
@@ -75,7 +75,7 @@ __declspec(dllexport) UINT __stdcall PrepareWizard(MSIHANDLE session) {
     }
     const struct { const WCHAR *name, *value; } properties[] = {
         {L"WizardHeading", upgrade ? UI("更新 TiCap", "Update TiCap") : UI("安装 TiCap", "Install TiCap")},
-        {L"WizardNote", upgrade ? UI("更新后将保留个人设置和快捷方式。", "Your settings and shortcuts will be kept.")
+        {L"WizardNote", upgrade ? UI("TiCap 将自动重启，并保留个人设置和快捷方式。", "TiCap will restart and keep your settings and shortcuts.")
                                 : UI("安装后，可在开始菜单中搜索 TiCap。", "After installation, find TiCap in the Start menu.")},
         {L"DesktopText", UI("创建桌面快捷方式", "Create a desktop shortcut")},
         {L"StartupText", UI("开机启动", "Launch at sign-in")},

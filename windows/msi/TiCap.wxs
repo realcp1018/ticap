@@ -78,7 +78,8 @@
     <InstallExecuteSequence>
       <Custom Action="CheckInstall" Before="CostInitialize" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT REMOVE" />
       <Custom Action="KeepShortcuts" Before="CostFinalize" Condition="WIX_UPGRADE_DETECTED AND NOT Installed" />
-      <Custom Action="StopTiCap" Before="InstallValidate" Condition="Installed AND $TiCap = 2 AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="StopTiCap" Before="InstallValidate"
+              Condition="NOT UPGRADINGPRODUCTCODE AND ((WIX_UPGRADE_DETECTED AND NOT Installed) OR (Installed AND $TiCap = 2))" />
       <Custom Action="LaunchTiCap" After="InstallFinalize"
               Condition="UILevel = 5 AND TICAP_LAUNCH AND NOT Installed AND NOT REMOVE" />
     </InstallExecuteSequence>

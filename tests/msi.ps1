@@ -1,4 +1,4 @@
-# Exercise two local, per-user development packages, optionally uninstalling a live tray instance.
+# Exercise two per-user development packages, optionally upgrading and uninstalling a running copy.
 param([Parameter(Mandatory)][string]$PreviousMsi, [switch]$Running)
 
 $ErrorActionPreference = 'Stop'
@@ -46,6 +46,7 @@ try {
     foreach ($package in $packages) {
         $process = Start-Process msiexec.exe -ArgumentList "/i `"$($package.Path)`" /qn /norestart" -WindowStyle Hidden -Wait -PassThru
         if ($process.ExitCode) { throw "MSI installation failed with $($process.ExitCode)." }
+        if ($app -and !$app.WaitForExit(1000)) { throw 'Upgrade left the previous MSI process running.' }
         if ($installer.ProductState($package.ProductCode) -ne 5 -or
             $installer.ProductInfo($package.ProductCode, 'InstalledProductName') -ne $name -or
             (Get-ItemPropertyValue -LiteralPath $registration -Name $name) -ne $exe -or
@@ -57,13 +58,13 @@ try {
         } elseif ($installer.ProductState($packages[0].ProductCode) -eq 5 -or !(Test-Path -LiteralPath $startup)) {
             throw 'Upgrade left the previous product installed or lost the Startup shortcut.'
         }
+        if ($Running) {
+            $app = Start-Process -FilePath $exe -ArgumentList '--tray' -WindowStyle Hidden -PassThru
+            if (!$app.WaitForInputIdle(5000) -or $app.HasExited) { throw 'MSI tray instance did not start.' }
+        }
     }
     if (![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($exe),
             [IO.File]::ReadAllBytes("$build\ticap.exe"))) { throw 'Installed EXE differs from the build.' }
-    if ($Running) {
-        $app = Start-Process -FilePath $exe -ArgumentList '--tray' -WindowStyle Hidden -PassThru
-        if (!$app.WaitForInputIdle(5000) -or $app.HasExited) { throw 'MSI tray instance did not start.' }
-    }
 } finally {
     foreach ($package in $packages) {
         if ($installer.ProductState($package.ProductCode) -eq 5) {

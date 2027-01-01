@@ -11,6 +11,7 @@
 @property(copy) void (^action)(TCTool);
 @property(readonly) NSImage *image;
 @property(readonly) TCTool tool;
+@property(readonly) TCScreenshotTools *tools;
 @property(readonly) NSRect area;
 - (instancetype)initWithArea:(NSRect)area displays:(NSArray<TCDisplay *> *)displays;
 - (void)showTools;

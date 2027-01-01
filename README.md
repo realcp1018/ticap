@@ -31,6 +31,7 @@ Download either Windows x64 package from [Releases](https://github.com/realcp101
 Drag the cat to move the toolbar. Right-click the toolbar to hide it or choose **Restore default position**.
 
 - **Take a screenshot** by clicking the camera and dragging to select an area. Drag the green handles to resize the selection. Choose **Rectangle**, **Ellipse**, or **Arrow** on the toolbar. Set the line width and color in the options bar, then drag to draw. You can also add text or pixelate sensitive details. Click the check mark to copy the screenshot.
+- **Take a scrolling screenshot** by clicking the icon next to the text tool before adding annotations. Move the pointer into the selection and scroll up, down, left or right with your mouse or trackpad. The first successful match sets the direction. If you scroll too far, scroll back until the content overlaps the preview, then continue in the original direction. Click the check mark to finish and copy the image.
 - **Record your screen** by clicking the round button on the right and dragging to select an area. Release the mouse to start. A blinking dashed border marks the recording area. Click the red square next to the timer to stop and save.
 - **Cancel a recording** by clicking × on the timer. Recording continues while you decide. Choose **Continue** to return to the timer or **Discard** to delete this recording and leave the clipboard unchanged.
 

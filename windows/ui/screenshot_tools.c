@@ -7,10 +7,10 @@
 #include <windowsx.h>
 
 enum {
-    GRIP = 1, MOSAIC, BOX, OVAL, ARROW, LETTER, UNDO, CANCEL_SHOT, COPY_SHOT,
+    GRIP = 1, MOSAIC, BOX, OVAL, ARROW, LETTER, SCROLL_SHOT, UNDO, CANCEL_SHOT, COPY_SHOT,
     SIZE_FIRST, GRAIN_FIRST = SIZE_FIRST + 3, COLOR_FIRST = GRAIN_FIRST + 3
 };
-enum { MAIN_WIDTH = 338 };
+enum { MAIN_WIDTH = 374 };
 typedef struct {
     int id, left, width;
     WCHAR *tip;
@@ -23,7 +23,7 @@ typedef struct {
 static Row mainRow, options;
 static HMONITOR toolDisplay;
 static int dpi, active, brush, grain, line, fontSize, color;
-static BOOL canUndo, above, optionsHidden;
+static BOOL canUndo, above, optionsHidden, scrolling;
 static POINT grip, gripStart;
 static const int fontSizes[] = {16, 24, 36};
 static const COLORREF palette[] = {
@@ -81,11 +81,12 @@ static void layoutRow(Row *row) {
         addButton(row, OVAL, 36, UI(ELLIPSE));
         addButton(row, ARROW, 36, UI(ARROW));
         addButton(row, LETTER, 36, UI(WIN_ADD_TEXT));
+        addButton(row, SCROLL_SHOT, 36, UI(SCROLLING_SCREENSHOT));
         row->width += 8;
         addButton(row, UNDO, 36, UI(WIN_UNDO));
         row->width += 8;
         addButton(row, CANCEL_SHOT, 36, UI(CANCEL_SCREENSHOT));
-        addButton(row, COPY_SHOT, 36, UI(WIN_COPY_SCREENSHOT));
+        addButton(row, COPY_SHOT, 36, scrolling ? UI(WIN_FINISH_SCROLL) : UI(WIN_COPY_SCREENSHOT));
     } else {
         WCHAR *brushes[] = {UI(WIN_SMALL_BRUSH), UI(WIN_MEDIUM_BRUSH), UI(WIN_LARGE_BRUSH)};
         WCHAR *lines[] = {UI(WIN_THIN_LINE), UI(WIN_MEDIUM_LINE), UI(WIN_THICK_LINE)};
@@ -108,6 +109,7 @@ static void layoutRow(Row *row) {
     row->width += 6;
     if (row->tips)
         DestroyWindow(row->tips);
+    row->tips = NULL;
     row->tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
         WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX | TTS_NOFADE, 0, 0, 0, 0,
         row->hwnd, NULL, GetModuleHandleW(NULL), NULL);
@@ -133,6 +135,11 @@ static BOOL checked(int id) {
     return id == active;
 }
 
+// Lock annotations while scrolling and keep existing marks out of a fresh capture.
+static BOOL disabled(int id) {
+    return (id == UNDO && !canUndo) || (id == SCROLL_SHOT && canUndo) || (scrolling && id <= UNDO);
+}
+
 // Paint the icons as geometry at four times the logical resolution.
 static void drawButton(HDC dc, Button b, BOOL hover) {
     int id = b.id, x = b.left + b.width / 2, y = TOOLBAR_HEIGHT / 2;
@@ -142,7 +149,7 @@ static void drawButton(HDC dc, Button b, BOOL hover) {
     }
     BOOL selected = checked(id);
     COLORREF ink = barColor(BAR_TEXT);
-    if (id == UNDO && !canUndo) {
+    if (disabled(id) && !selected) {
         ink = RGB(138, 154, 174);
         hover = FALSE;
     } else if (selected)
@@ -199,6 +206,17 @@ static void drawButton(HDC dc, Button b, BOOL hover) {
             LineTo(dc, x, y + h);
             MoveToEx(dc, x - 3, y + h, NULL);
             LineTo(dc, x + 3, y + h);
+        } else if (id == SCROLL_SHOT) {
+            for (int i = -1; i <= 1; i += 2) {
+                for (int j = -1; j <= 1; j += 2) {
+                    POINT corner = {x + 10*i, y + 10*j};
+                    POINT arc[] = {{x + 6*i, corner.y}, corner, corner, {corner.x, y + 6*j}};
+                    PolyBezier(dc, arc, ARRAYSIZE(arc));
+                }
+            }
+            POINT down[] = {{x,y+8}, {x+6,y-2}, {x+2,y-2}, {x+2,y-8},
+                            {x-2,y-8}, {x-2,y-2}, {x-6,y-2}};
+            Polygon(dc, down, ARRAYSIZE(down));
         } else if (id == UNDO) {
             POINT arrow[] = {{x-3,y-8}, {x-9,y-2}, {x-3,y+4}};
             POINT turn[] = {{x-9,y-2}, {x+4,y-2}, {x+9,y-2}, {x+9,y+8}};
@@ -266,7 +284,7 @@ static ToolbarRect displayWork(HMONITOR display) {
 
 // Keep drawing with the current style without reopening the row on a move or resize.
 void hideScreenshotOptions(void) {
-    if (optionsHidden || !active)
+    if (optionsHidden || !active || active == SCROLL_SHOT)
         return;
     optionsHidden = TRUE;
     SendMessageW(options.tips, TTM_POP, 0, 0);
@@ -296,8 +314,9 @@ static void placeRows(ToolbarRect work, ToolbarPoint origin) {
 // Select a tool or modify its attributes without moving keyboard focus off the editor.
 static void chooseButton(int id) {
     HWND parent = GetParent(mainRow.hwnd);
-    if (id == UNDO || id == CANCEL_SHOT || id == COPY_SHOT) {
-        SendMessageW(parent, WM_COMMAND, id == UNDO ? SHOT_UNDO : id == COPY_SHOT ? SHOT_COPY : SHOT_CANCEL, 0);
+    if (id >= SCROLL_SHOT && id <= COPY_SHOT) {
+        static const int commands[] = {SHOT_SCROLL, SHOT_UNDO, SHOT_CANCEL, SHOT_COPY};
+        SendMessageW(parent, WM_COMMAND, commands[id - SCROLL_SHOT], 0);
         return;
     }
     if (!id || (id >= MOSAIC && id <= LETTER)) {
@@ -357,7 +376,7 @@ static LRESULT CALLBACK rowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int hit = 0;
         for (int i = 0; i < row->count; ++i) {
             Button b = row->buttons[i];
-            if (p.x >= px(b.left) && p.x < px(b.left + b.width))
+            if (p.x >= px(b.left) && p.x < px(b.left + b.width) && !disabled(b.id))
                 hit = b.id;
         }
         if (row->hover != hit) {
@@ -368,7 +387,8 @@ static LRESULT CALLBACK rowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         SetCursor(LoadCursorW(NULL, hit == GRIP ? IDC_SIZEALL : hit ? IDC_HAND : IDC_ARROW));
         if (msg == WM_LBUTTONDOWN && hit) {
-            SendMessageW(row->tips, TTM_POP, 0, 0);
+            if (row->tips)
+                SendMessageW(row->tips, TTM_POP, 0, 0);
             if (hit == GRIP) {
                 grip = (POINT){MulDiv(p.x, 96, dpi), MulDiv(p.y, 96, dpi)};
                 gripStart = (POINT){0};
@@ -424,7 +444,8 @@ void enableScreenshotUndo(BOOL enabled) {
 void positionScreenshotTools(const RECT *area) {
     if (!area) {
         SendMessageW(mainRow.tips, TTM_POP, 0, 0);
-        SendMessageW(options.tips, TTM_POP, 0, 0);
+        if (options.tips)
+            SendMessageW(options.tips, TTM_POP, 0, 0);
         ShowWindow(mainRow.hwnd, SW_HIDE);
         ShowWindow(options.hwnd, SW_HIDE);
         return;
@@ -450,7 +471,33 @@ BOOL showScreenshotTools(HWND parent, RECT area) {
     }
     dpi = active = color = 0;
     brush = grain = line = fontSize = 1;
-    canUndo = optionsHidden = FALSE;
+    canUndo = scrolling = optionsHidden = FALSE;
     positionScreenshotTools(&area);
     return TRUE;
+}
+
+// Keep the main toolbar visible but out of the captured pixels.
+int lockScrollingTools(RECT area, RECT *bounds) {
+    scrolling = TRUE;
+    active = SCROLL_SHOT;
+    optionsHidden = TRUE;
+    layoutRow(&mainRow);
+    SendMessageW(mainRow.tips, TTM_ACTIVATE, FALSE, 0);
+    if (options.tips)
+        SendMessageW(options.tips, TTM_POP, 0, 0);
+    ShowWindow(options.hwnd, SW_HIDE);
+    HWND window = mainRow.hwnd;
+    GetWindowRect(window, bounds);
+    MapWindowPoints(NULL, GetParent(window), (POINT *)bounds, 2);
+    RECT overlap;
+    if (IntersectRect(&overlap, bounds, &area)) {
+        LONG style = GetWindowLongW(window, GWL_EXSTYLE);
+        SetWindowLongW(window, GWL_EXSTYLE, style & ~WS_EX_LAYERED);
+        BOOL ok = excludeFromCapture(window);
+        SetWindowLongW(window, GWL_EXSTYLE, style);
+        if (!ok)
+            return 0;
+    }
+    redrawBar(window);
+    return dpi;
 }

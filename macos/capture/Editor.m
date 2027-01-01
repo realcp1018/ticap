@@ -419,7 +419,7 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
         return;
     }
     [self finishText];
-    if (!self.image || !NSPointInRect(point, self.area) || !self.tool)
+    if (!self.image || !NSPointInRect(point, self.area) || !self.tool || self.tool == TCScroll)
         return;
     [_tools hideOptions];
     if (self.tool == TCText) {
@@ -578,7 +578,12 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
 - (void)pressTool:(TCTool)tool {
     if (tool == TCUndo) {
         [self undo];
-    } else if (tool >= TCCancel) {
+    } else if (tool >= TCScroll) {
+        if (tool == TCScroll) {
+            if (self.marks.count || self.field || self.pending)
+                return;
+            [self selectTool:TCScroll];
+        }
         self.action(tool);
     } else {
         [self selectTool:self.tool == tool ? TCNone : tool];

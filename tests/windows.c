@@ -3,8 +3,9 @@
 #include "ui/screenshot_tools.h"
 #include "ui/toolbar.h"
 
-// Exercise the selector's private snapshot function with an in-memory bitmap.
+// Exercise the selector and scrolling capture with in-memory bitmaps.
 #include "capture/selection.c"
+#include "capture/scrolling.c"
 
 void testRecordingSize(void);
 void testRecordingStop(void);
@@ -117,6 +118,13 @@ void hideScreenshotOptions(void) { optionsHidden = TRUE; }
 
 // The test toolbar has no windows to release.
 void closeScreenshotTools(void) {}
+
+// The synthetic editor never opens a live scrolling session.
+int lockScrollingTools(RECT area, RECT *rows) {
+    (void)area;
+    (void)rows;
+    return 0;
+}
 
 // Track the undo state reported by the real editor.
 void enableScreenshotUndo(BOOL enabled) { canUndo = enabled; }
@@ -285,6 +293,7 @@ void testEditor(int command) {
     CHECK(original && SelectObject(source, original));
     RECT area = {4, 4, 60, 60};
     CHECK(beginScreenshotEdit(window, source, area));
+    CHECK(screenshotEditMessage(window, WM_COMMAND, SHOT_SCROLL, 0) == EDIT_SCROLL);
     selected = (ShotTool){.kind = SHOT_RECT, .size = 1, .color = RGB(255, 0, 0)};
     CHECK(screenshotEditMessage(window, WM_LBUTTONDOWN, 0, MAKELPARAM(56, 56)) == EDIT_HANDLED);
     CHECK(screenshotEditMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(8, 8)) == EDIT_HANDLED);
@@ -302,6 +311,7 @@ void testEditor(int command) {
     CHECK(screenshotEditMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(25, 32)) == EDIT_HANDLED);
     drawScreenshotEdit(preview, area);
     CHECK(GetPixel(preview, 30, 32) != 0 && GetPixel(preview, 30, 37) == 0);
+    CHECK(screenshotEditMessage(window, WM_COMMAND, SHOT_SCROLL, 0) == EDIT_HANDLED);
     CHECK(screenshotEditMessage(window, WM_COMMAND, SHOT_UNDO, 0) == EDIT_HANDLED);
     CHECK(screenshotEditMessage(window, WM_LBUTTONDOWN, 0, MAKELPARAM(16, 32)) == EDIT_HANDLED);
     CHECK(screenshotEditMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(48, 32)) == EDIT_HANDLED);
@@ -381,6 +391,23 @@ void testEditor(int command) {
     DestroyWindow(window);
 }
 
+// A process-local DIB section cannot be pasted into another app as CF_BITMAP.
+static void testScrollingCopy(void) {
+    uint32_t pixels[32 * 64] = {0xff0000};
+    pixels[32 * 63] = 0x0000ff;
+    scroll.image.width = 32;
+    scroll.image.height = 64;
+    CHECK(scrollAppend(&scroll.image, pixels) == SCROLL_ADDED);
+    HBITMAP result = endScrolling(NULL, TRUE);
+    DIBSECTION bitmap;
+    CHECK(result && GetObjectW(result, sizeof(bitmap), &bitmap) == sizeof(BITMAP));
+    HDC dc = CreateCompatibleDC(NULL);
+    CHECK(dc && SelectObject(dc, result));
+    CHECK(GetPixel(dc, 0, 0) == RGB(255, 0, 0) && GetPixel(dc, 0, 63) == RGB(0, 0, 255));
+    DeleteDC(dc);
+    DeleteObject(result);
+}
+
 // Run each suite in its own CTest process.
 int main(int argc, char **argv) {
     CHECK(argc == 2);
@@ -389,6 +416,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "editor")) {
         testEditor(SHOT_UNDO);
         testText();
+        testScrollingCopy();
     }
     else if (!strcmp(argv[1], "recording_stop")) testRecordingStop();
     else if (!strcmp(argv[1], "tooltip")) {

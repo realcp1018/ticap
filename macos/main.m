@@ -239,7 +239,7 @@
 
 // Never leave an inactive fullscreen overlay blocking the desktop.
 - (void)applicationDidResignActive:(NSNotification *)notification {
-    [self.selector cancel];
+    [self.selector resignActive];
 }
 
 // Wait for the MP4 container to close before exiting.

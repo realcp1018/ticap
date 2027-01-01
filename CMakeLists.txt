@@ -32,6 +32,7 @@ if(WIN32)
         windows/main.c
         windows/language.c
         windows/capture/selection.c
+        windows/capture/scrolling.c
         windows/capture/screenshot_editor.c
         windows/capture/recording_session.c
         windows/capture/mp4_writer.cpp
@@ -88,7 +89,7 @@ if(WIN32)
             windows/capture/recording_files.cpp)
         # Track production sources included directly by the tests.
         set_source_files_properties(tests/windows.c PROPERTIES
-            OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/windows/capture/selection.c")
+            OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/windows/capture/selection.c;${CMAKE_CURRENT_SOURCE_DIR}/windows/capture/scrolling.c")
         set_source_files_properties(tests/recording.cpp PROPERTIES
             OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/windows/capture/mp4_writer.cpp")
         target_compile_features(ticap_tests PRIVATE c_std_17 cxx_std_17)
@@ -109,8 +110,17 @@ foreach(target ticap ticap_tests ticap_msi)
     endif()
 endforeach()
 
+if(TARGET ticap)
+    target_sources(ticap PRIVATE common/stitching.c)
+endif()
+
 if(TARGET ticap_tests)
     enable_testing()
+    add_executable(ticap_stitching_tests tests/stitching.c common/stitching.c)
+    target_compile_features(ticap_stitching_tests PRIVATE c_std_17)
+    set_target_properties(ticap_stitching_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    add_test(NAME stitching COMMAND ticap_stitching_tests)
+    target_sources(ticap_tests PRIVATE common/stitching.c)
     set_target_properties(ticap_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     target_compile_options(ticap_tests PRIVATE $<TARGET_PROPERTY:ticap,COMPILE_OPTIONS>)
     target_link_libraries(ticap_tests PRIVATE $<TARGET_PROPERTY:ticap,LINK_LIBRARIES>)

@@ -136,9 +136,15 @@ TCEditor *testEditor(BOOL copy) {
     TCEditor *editor = [[TCEditor alloc] initWithArea:display.frame displays:@[display]];
     editor.changed = ^{};
     editor.brushChanged = ^(CGFloat size) {};
+    __block int starts = 0;
+    editor.action = ^(TCTool tool) { if (tool == TCScroll) ++starts; };
+    [editor pressTool:TCScroll];
+    CHECK(starts == 1 && editor.tool == TCScroll);
     [editor pressTool:TCRectangle];
     [editor mouseDown:NSMakePoint(28, 64) view:nil];
     [editor drag:NSMakePoint(-28, 8) shift:NO finished:YES];
+    [editor pressTool:TCScroll];
+    CHECK(starts == 1 && editor.tool == TCRectangle);
     CHECK(green(editor.image, 8, 36) < 200 && green(editor.image, 8, 12) < 200);
     CHECK(green(editor.image, 29, 36) == 255 && green(editor.image, 30, 36) == 0);
     [editor pressTool:TCEllipse];

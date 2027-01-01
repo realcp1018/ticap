@@ -2,6 +2,7 @@
 #import "Desktop.h"
 #import "Editor.h"
 #import "Recorder.h"
+#import "Scrolling.h"
 #import "TiCap.h"
 #import "ui/Toolbar.h"
 #include "../../common/selection.h"
@@ -51,6 +52,7 @@ static NSCursor *TCResizeCursor(int edge) {
 @property(strong) NSMutableArray<NSWindow *> *windows;
 @property(strong) NSArray<TCDisplay *> *displays;
 @property(strong) TCEditor *editor;
+@property(strong) TCScrolling *scrolling;
 @property(strong) NSCursor *brushCursor;
 @property(strong) id keys;
 @property NSPoint start;
@@ -359,6 +361,8 @@ static NSCursor *TCResizeCursor(int edge) {
 
 // Remove event monitors before releasing the windows that own the text field.
 - (void)close {
+    [self.scrolling close];
+    self.scrolling = nil;
     if (self.keys)
         [NSEvent removeMonitor:self.keys];
     self.keys = nil;
@@ -368,6 +372,45 @@ static NSCursor *TCResizeCursor(int edge) {
         [window orderOut:nil];
     self.windows = nil;
     self.displays = nil;
+}
+
+// Only the scrolling controls may stay visible while another application has focus.
+- (void)resignActive {
+    if (!self.scrolling)
+        [self cancel];
+}
+
+// Replace the frozen canvases with a live view while retaining selection shortcuts.
+- (void)beginScrolling {
+    TCDisplay *target = nil;
+    for (TCDisplay *display in self.displays)
+        if (NSContainsRect(display.frame, self.area))
+            target = display;
+    if (!target) {
+        [self close];
+        self.completed(nil, NSZeroRect, TCError(UI(SCROLL_SINGLE_DISPLAY)));
+        return;
+    }
+    TCScreenshotTools *tools = self.editor.tools;
+    self.editor = nil;
+    NSWindow *border = self.windows[[self.displays indexOfObject:target]];
+    for (NSWindow *window in self.windows)
+        if (window != border)
+            [window orderOut:nil];
+    self.windows = [NSMutableArray arrayWithObject:border];
+    self.displays = nil;
+    self.selected = nil;
+    target.image = nil;
+    self.scrolling = [TCScrolling new];
+    __weak TCSelector *weakSelf = self;
+    self.scrolling.completed = ^(NSImage *image, NSError *error) {
+        TCSelector *selector = weakSelf;
+        if (!selector)
+            return;
+        [selector close];
+        selector.completed(image, selector.area, error);
+    };
+    [self.scrolling start:target area:self.area border:border tools:tools];
 }
 
 // Exit without touching the clipboard.
@@ -421,6 +464,8 @@ static NSCursor *TCResizeCursor(int edge) {
     self.editor.action = ^(TCTool tool) {
         if (tool == TCCopy)
             [weakSelf confirm:YES];
+        else if (tool == TCScroll)
+            [weakSelf beginScrolling];
         else if (tool == TCCancel)
             [weakSelf cancel];
     };
@@ -430,6 +475,8 @@ static NSCursor *TCResizeCursor(int edge) {
 
 // Keep input-method composition and text undo in the native field editor.
 - (BOOL)handleKey:(NSEvent *)event {
+    if (self.scrolling)
+        return [self.scrolling handleKey:event];
     if (self.resizeEdge) {
         if (event.type == NSEventTypeKeyDown && event.keyCode == 53 && !event.isARepeat) {
             self.dragging = NO;

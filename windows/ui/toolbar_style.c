@@ -1,5 +1,14 @@
 #include "toolbar_style.h"
 
+// Older Windows builds black out excluded windows instead of omitting them.
+BOOL excludeFromCapture(HWND hwnd) {
+    OSVERSIONINFOW version = {.dwOSVersionInfoSize = sizeof(version)};
+    LONG (WINAPI *getVersion)(OSVERSIONINFOW *) = (LONG (WINAPI *)(OSVERSIONINFOW *))
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+    return getVersion && !getVersion(&version) && version.dwBuildNumber >= 19041 &&
+           SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+}
+
 // Use the same distance for the outer edge and the inset stroke, in device pixels.
 static void roundCorners(DWORD *pixels, int w, int h, double radius, double rim) {
     for (int y = 0; y < h; ++y) {

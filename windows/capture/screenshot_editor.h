@@ -1,7 +1,7 @@
 #pragma once
 #include <windows.h>
 
-enum { EDIT_PASS, EDIT_HANDLED, EDIT_DESELECT, EDIT_CANCEL, EDIT_COPY, EDIT_ERROR };
+enum { EDIT_PASS, EDIT_HANDLED, EDIT_DESELECT, EDIT_CANCEL, EDIT_COPY, EDIT_ERROR, EDIT_SCROLL };
 
 // Borrow the frozen desktop until the selection is discarded or copied.
 BOOL beginScreenshotEdit(HWND hwnd, HDC desktop, RECT area);

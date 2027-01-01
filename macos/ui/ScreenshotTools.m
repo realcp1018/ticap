@@ -33,7 +33,7 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
 
 @implementation TCScreenshotTools {
     int _above;
-    __weak NSButton *_undo;
+    __weak NSButton *_undo, *_scroll;
 }
 
 // Keep tool choices for the lifetime of one screenshot, including across resizes.
@@ -90,7 +90,7 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
         return;
     [self.delegate toolOptionsChanged];
     [self hideOptions];
-    if (!self.tool)
+    if (!self.tool || self.tool == TCScroll)
         return;
     NSInteger count = self.tool == TCMosaic ? 6 : 8;
     self.options = TCBar(NSMakeSize(10 + 32 * count, TOOLBAR_HEIGHT), YES);
@@ -158,26 +158,48 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
 
 // Route button commands through the same editing session as keyboard input.
 - (void)press:(NSButton *)button {
-    if (button.tag == self.tool && !self.options)
+    if (self.scrollAction)
+        self.scrollAction(button.tag);
+    else if (button.tag == self.tool && !self.options)
         [self showOptions];
     else
         [self.delegate pressTool:button.tag];
 }
 
+// Leave the active scroll tool and completion controls on the main toolbar.
+- (void)lockForScrolling {
+    NSStackView *row = (NSStackView *)self.bar.contentView;
+    for (NSButton *button in row.arrangedSubviews) {
+        if (![button isKindOfClass:NSButton.class])
+            continue;
+        if (button.tag < TCScroll || button.tag == TCUndo)
+            button.enabled = NO;
+        if (button.tag == TCCopy)
+            [button setAccessibilityLabel:UI(MAC_FINISH_SCROLL)];
+    }
+}
+
+// Keep the thumbnail clear of the toolbar.
+- (NSRect)scrollBounds { return self.bar.frame; }
+
 // Dim the button until a live field or committed mark can be undone.
-- (void)enableUndo:(BOOL)enabled { _undo.enabled = enabled; }
+- (void)enableUndo:(BOOL)enabled {
+    _undo.enabled = enabled;
+    _scroll.enabled = !enabled;
+}
 
 // Reserve both rows below the selection, then try above it or inside the work area.
 - (void)showForArea:(NSRect)area {
     NSArray *symbols = @[@"square.grid.3x3.fill", @"rectangle", @"circle", @"arrow.up.right", @"textformat",
-                         @"arrow.uturn.backward", @"xmark", @"checkmark"];
+                         @"arrow.down.square", @"arrow.uturn.backward",
+                         @"xmark", @"checkmark"];
     CGFloat width = 30 + 32 * symbols.count;
     self.bar = TCBar(NSMakeSize(width, TOOLBAR_HEIGHT), YES);
     self.bar.level = NSScreenSaverWindowLevel + 1;
     NSStackView *row = (NSStackView *)self.bar.contentView;
     [row addArrangedSubview:TCGrip(NO)];
     NSArray *hints = @[UI(MOSAIC), UI(RECTANGLE), UI(ELLIPSE), UI(ARROW), UI(MAC_TEXT),
-        UI(MAC_UNDO), UI(CANCEL_SCREENSHOT), UI(MAC_COPY_SCREENSHOT)];
+        UI(SCROLLING_SCREENSHOT), UI(MAC_UNDO), UI(CANCEL_SCREENSHOT), UI(MAC_COPY_SCREENSHOT)];
     for (NSInteger i = 0; i < (NSInteger)symbols.count; ++i) {
         NSButton *b = TCButton(symbols[i], hints[i], self, @selector(press:), i + 1);
         if (b.tag == TCArrow) {
@@ -199,6 +221,32 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
         } else if (b.tag == TCUndo) {
             _undo = b;
             b.enabled = NO;
+        } else if (b.tag == TCScroll) {
+            _scroll = b;
+            NSImage *icon = [NSImage imageWithSize:NSMakeSize(24, 24) flipped:YES drawingHandler:^BOOL(NSRect rect) {
+                NSBezierPath *path = [NSBezierPath bezierPath];
+                path.lineWidth = 2;
+                path.lineCapStyle = NSLineCapStyleRound;
+                path.lineJoinStyle = NSLineJoinStyleRound;
+                for (int i = -1; i <= 1; i += 2) {
+                    for (int j = -1; j <= 1; j += 2) {
+                        NSPoint corner = NSMakePoint(12 + 10*i, 12 + 10*j);
+                        [path moveToPoint:NSMakePoint(12 + 6*i, corner.y)];
+                        [path curveToPoint:NSMakePoint(corner.x, 12 + 6*j) controlPoint1:corner controlPoint2:corner];
+                    }
+                }
+                [NSColor.blackColor setStroke];
+                [path stroke];
+                [path removeAllPoints];
+                NSPoint down[] = {{12, 19.5}, {18, 10}, {13.6, 10}, {13.6, 4.5}, {10.4, 4.5}, {10.4, 10}, {6, 10}};
+                [path appendBezierPathWithPoints:down count:7];
+                [path closePath];
+                path.lineWidth = 1.8;
+                [path stroke];
+                return YES;
+            }];
+            icon.template = YES;
+            b.image = icon;
         }
         [row addArrangedSubview:b];
     }

@@ -1,6 +1,7 @@
 #include "selection.h"
 #include "mp4_writer.h"
 #include "screenshot_editor.h"
+#include "scrolling.h"
 #include "app_messages.h"
 #include "language.h"
 #include "ui/capture_result.h"
@@ -13,7 +14,7 @@
 enum { CAPTURE_CANCEL, CAPTURE_SCREEN, CAPTURE_REGION };
 enum { SELECTION_BORDER = 2 };
 static HWND owner;
-static BOOL restore, recording, tooSmall, editing, closeHot, closePressed;
+static BOOL restore, recording, tooSmall, editing, scrolling, closeHot, closePressed;
 static HDC desktop;
 static HBITMAP frame;
 static RECT bounds, selection, hintBounds, closeBounds;
@@ -63,7 +64,7 @@ static void finish(int mode, BOOL failed, HBITMAP edited) {
     if (desktop)
         DeleteDC(desktop);
     desktop = NULL;
-    if (crop || edited)
+    if (frame && (crop || edited))
         DeleteObject(frame);
     frame = NULL;
     if (copy && image && publishClipboard(owner, CF_BITMAP, image))
@@ -379,13 +380,38 @@ static int resizeMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 // Route locked screenshots to the editor and keep the frozen desktop on deselection.
 static LRESULT CALLBACK selectProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (scrolling) {
+        int action = scrollingMessage(hwnd, msg, wp, lp);
+        if (action == EDIT_COPY || action == EDIT_CANCEL) {
+            HBITMAP result = endScrolling(hwnd, action == EDIT_COPY);
+            endScreenshotEdit(FALSE);
+            DestroyWindow(hwnd);
+            scrolling = FALSE;
+            finish(result ? CAPTURE_REGION : CAPTURE_CANCEL, action == EDIT_COPY && !result, result);
+        }
+        if (action != EDIT_PASS)
+            return msg == WM_SETCURSOR;
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
     if (editing) {
         if (msg == WM_CTLCOLOREDIT)
             return (LRESULT)screenshotTextBrush((HDC)wp);
         int action = resizeMessage(hwnd, msg, wp, lp);
         if (action == EDIT_PASS)
             action = screenshotEditMessage(hwnd, msg, wp, lp);
-        if (action == EDIT_DESELECT) {
+        if (action == EDIT_SCROLL) {
+            editing = FALSE;
+            DeleteDC(desktop);
+            desktop = NULL;
+            DeleteObject(frame);
+            frame = NULL;
+            scrolling = TRUE;
+            const WCHAR *error = beginScrolling(hwnd, selection);
+            if (error) {
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
+                MessageBoxW(NULL, error, L"TiCap", MB_ICONWARNING);
+            }
+        } else if (action == EDIT_DESELECT) {
             editing = FALSE;
             endScreenshotEdit(FALSE);
             SetRectEmpty(&selection);

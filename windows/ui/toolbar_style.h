@@ -18,6 +18,7 @@ static inline void fillToolbar(HDC dc, int width) {
 }
 
 void compositeBar(HDC content, HWND window, HDC target, RECT bounds, double radius, double rim, BYTE opacity);
+BOOL excludeFromCapture(HWND hwnd);
 
 // Layered windows need a paint request even when Windows has no dirty region.
 static inline void redrawBar(HWND window) {

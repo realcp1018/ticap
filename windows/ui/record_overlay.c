@@ -147,15 +147,6 @@ static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-// Older Windows builds black out excluded windows instead of omitting them.
-static BOOL excludeFromCapture(HWND hwnd) {
-    OSVERSIONINFOW version = {.dwOSVersionInfoSize = sizeof(version)};
-    LONG (WINAPI *getVersion)(OSVERSIONINFOW *) = (LONG (WINAPI *)(OSVERSIONINFOW *))
-        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
-    return getVersion && !getVersion(&version) && version.dwBuildNumber >= 19041 &&
-           SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-}
-
 // Blink all four strips together without repainting the two-color dashes.
 static LRESULT CALLBACK recordEdgeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCHITTEST)

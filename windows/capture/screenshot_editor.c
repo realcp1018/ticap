@@ -882,6 +882,8 @@ int screenshotEditMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return finishInput(hwnd, INPUT_DELETE) ? EDIT_HANDLED : EDIT_ERROR;
         if (wp == SHOT_CANCEL)
             return EDIT_CANCEL;
+        if (wp == SHOT_SCROLL)
+            return first || pending || input ? EDIT_HANDLED : EDIT_SCROLL;
         if (wp == SHOT_COPY)
             return finishInput(hwnd, INPUT_KEEP) && (!first || prepareCanvas(TRUE)) ? EDIT_COPY : EDIT_ERROR;
         if (wp == SHOT_UNDO && !pending)

@@ -4,6 +4,7 @@ enable_language(OBJC)
 set(capture_sources
     capture/Desktop.m
     capture/Selector.m
+    capture/Scrolling.m
     capture/Editor.m
     capture/RecordingFiles.m
     ui/Toolbar.m

@@ -5,7 +5,7 @@
 BOOL desktopSelectionActive(void);
 
 // Share the same desktop coordinates for snapshots and screen recordings.
-void selectDesktop(HWND toolbar, BOOL fullScreen, BOOL video);
+void selectDesktop(HWND toolbar, BOOL video);
 
 // Locate the display for feedback about a capture.
 HMONITOR captureMonitor(RECT area);

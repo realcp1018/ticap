@@ -62,10 +62,8 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 stopRecording(LOWORD(wp));
             return 0;
         }
-        if (LOWORD(wp) == REGION || LOWORD(wp) == FULL_SCREEN)
-            selectDesktop(hwnd, LOWORD(wp) == FULL_SCREEN, FALSE);
-        else if (LOWORD(wp) == RECORD || LOWORD(wp) == RECORD_FULL)
-            selectDesktop(hwnd, LOWORD(wp) == RECORD_FULL, TRUE);
+        if (LOWORD(wp) == REGION || LOWORD(wp) == RECORD)
+            selectDesktop(hwnd, LOWORD(wp) == RECORD);
         else if (LOWORD(wp) == TOGGLE)
             ShowWindow(hwnd, IsWindowVisible(hwnd) ? SW_HIDE : SW_SHOWNOACTIVATE);
         else if (LOWORD(wp) == RESET_POSITION)

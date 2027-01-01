@@ -533,7 +533,7 @@ BOOL desktopSelectionActive(void) {
 }
 
 // Freeze all monitors only after the compositor has removed the toolbar.
-void selectDesktop(HWND toolbar, BOOL fullScreen, BOOL video) {
+void selectDesktop(HWND toolbar, BOOL video) {
     if (owner)
         return;
     dismissCaptureNotice();
@@ -549,11 +549,6 @@ void selectDesktop(HWND toolbar, BOOL fullScreen, BOOL video) {
     int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
     int w = GetSystemMetrics(SM_CXVIRTUALSCREEN), h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     SetRect(&bounds, 0, 0, w, h);
-    selection = bounds;
-    if (video && fullScreen) {
-        finish(CAPTURE_SCREEN, FALSE, NULL);
-        return;
-    }
     HDC screen = GetDC(NULL);
     if (screen) {
         frame = snapshot(screen, (RECT){x, y, x + w, y + h}, SRCCOPY | CAPTUREBLT);
@@ -563,8 +558,7 @@ void selectDesktop(HWND toolbar, BOOL fullScreen, BOOL video) {
         finish(CAPTURE_CANCEL, TRUE, NULL);
         return;
     }
-    if (!fullScreen)
-        SetRectEmpty(&selection);
+    SetRectEmpty(&selection);
     SetRectEmpty(&hintBounds);
     SetRectEmpty(&closeBounds);
     desktop = CreateCompatibleDC(NULL);
@@ -586,6 +580,4 @@ void selectDesktop(HWND toolbar, BOOL fullScreen, BOOL video) {
     ShowWindow(overlay, SW_SHOW);
     SetForegroundWindow(overlay);
     SetCursor(wc.hCursor);
-    if (fullScreen)
-        lockSelection(overlay, CAPTURE_SCREEN);
 }

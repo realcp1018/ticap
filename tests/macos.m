@@ -2,13 +2,18 @@
 #import "capture/Editor.h"
 #import "capture/Recorder.h"
 #import "capture/RecordingFiles.h"
+#import "capture/Scrolling.h"
 #import "capture/Selector.h"
 #import "ui/Toolbar.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include "../common/selection.h"
 #include "check.h"
 
-void testLeaks(BOOL recording);
+void testLeaks(const char *suite);
+void testFullscreenKeys(void);
+void testClipboard(void);
+void testRecordingOutput(BOOL interrupt);
+TCScrolling *testScrolling(BOOL copy, BOOL interrupt);
 SCStream *testStream(void);
 @class TCMark;
 
@@ -98,6 +103,7 @@ static void testSelection(void) {
     CHECK(r.left == screen.left && r.bottom == crop.top + 1);
     r = resizeSelection(crop, EDGE_RIGHT | EDGE_BOTTOM, (ToolbarPoint){124, 62}, (ToolbarPoint){319, 179}, screen);
     CHECK(r.right == screen.right && r.bottom == screen.bottom);
+    testFullscreenKeys();
 }
 
 // A Retina display affects only intersecting captures and never exceeds the encoder cap.
@@ -235,7 +241,7 @@ TCEditor *testEditor(BOOL copy) {
 }
 
 // Send a keyboard event through the same handler as the overlay's local event monitor.
-static BOOL sendKey(TCSelector *selector, unsigned short code, NSEventModifierFlags flags, BOOL repeat) {
+BOOL sendKey(TCSelector *selector, unsigned short code, NSEventModifierFlags flags, BOOL repeat) {
     NSString *key = code == 53 ? @"\033" : @"\r";
     return [selector handleKey:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
         modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:key
@@ -511,17 +517,23 @@ static void testTooltip(void) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         CHECK(argc == 2);
+        if (!strcmp(argv[1], "selection") || !strcmp(argv[1], "editor") || !strcmp(argv[1], "clipboard") ||
+            !strcmp(argv[1], "scrolling_leak"))
+            [TCTestApplication sharedApplication];
         if (!strcmp(argv[1], "selection")) testSelection();
         else if (!strcmp(argv[1], "recording_size")) testRecordingSize();
         else if (!strcmp(argv[1], "editor")) {
-            [TCTestApplication sharedApplication];
             testEditor(YES);
             testText();
+            testScrolling(YES, NO);
         } else if (!strcmp(argv[1], "recording_stop")) testRecordingStop();
         else if (!strcmp(argv[1], "recording_cleanup")) testRecordingCleanup();
         else if (!strcmp(argv[1], "tooltip")) testTooltip();
-        else if (!strcmp(argv[1], "screenshot_leak")) testLeaks(NO);
-        else if (!strcmp(argv[1], "recording_leak")) testLeaks(YES);
+        else if (!strcmp(argv[1], "clipboard")) testClipboard();
+        else if (!strcmp(argv[1], "recording_output")) testRecordingOutput(NO);
+        else if (!strcmp(argv[1], "recording_interrupt")) testRecordingOutput(YES);
+        else if (!strcmp(argv[1], "screenshot_leak") || !strcmp(argv[1], "scrolling_leak") ||
+                 !strcmp(argv[1], "recording_leak")) testLeaks(argv[1]);
         else return EXIT_FAILURE;
     }
     return 0;

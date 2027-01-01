@@ -85,13 +85,15 @@ if(WIN32)
     if(BUILD_TESTING)
         add_executable(ticap_tests tests/windows.c tests/recording.cpp tests/leaks.c
             windows/ui/toolbar_style.c
-            windows/capture/screenshot_editor.c windows/capture/recording_session.c
+            windows/capture/screenshot_editor.c windows/ui/capture_result.c
             windows/capture/recording_files.cpp)
         # Track production sources included directly by the tests.
         set_source_files_properties(tests/windows.c PROPERTIES
             OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/windows/capture/selection.c;${CMAKE_CURRENT_SOURCE_DIR}/windows/capture/scrolling.c")
         set_source_files_properties(tests/recording.cpp PROPERTIES
             OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/windows/capture/mp4_writer.cpp")
+        set_source_files_properties(tests/leaks.c PROPERTIES
+            OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/windows/capture/recording_session.c")
         target_compile_features(ticap_tests PRIVATE c_std_17 cxx_std_17)
         target_compile_definitions(ticap_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
         target_include_directories(ticap_tests PRIVATE windows)
@@ -124,7 +126,8 @@ if(TARGET ticap_tests)
     set_target_properties(ticap_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     target_compile_options(ticap_tests PRIVATE $<TARGET_PROPERTY:ticap,COMPILE_OPTIONS>)
     target_link_libraries(ticap_tests PRIVATE $<TARGET_PROPERTY:ticap,LINK_LIBRARIES>)
-    set(suites selection recording_size editor recording_stop tooltip recording_cleanup screenshot_leak recording_leak)
+    set(suites selection recording_size editor recording_stop tooltip recording_cleanup
+        clipboard recording_output recording_interrupt screenshot_leak scrolling_leak recording_leak)
     foreach(suite IN LISTS suites)
         add_test(NAME ${suite} COMMAND ticap_tests ${suite})
         set_tests_properties(${suite} PROPERTIES TIMEOUT 30)

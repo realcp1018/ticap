@@ -1,10 +1,13 @@
 #import <mach/mach.h>
 #import "capture/Editor.h"
+#import "capture/Scrolling.h"
 #import "capture/Recorder.m"
 #include "check.h"
 
 TCEditor *testEditor(BOOL copy);
-static BOOL discard;
+TCScrolling *testScrolling(BOOL copy, BOOL interrupt);
+static BOOL discard, decode, disconnect;
+static NSError *interruption;
 
 @interface TCSyntheticStream : NSObject
 @end
@@ -37,10 +40,17 @@ SCStream *testStream(void) { return (id)[TCSyntheticStream new]; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, index ? NSEC_PER_SEC / RECORDING_FPS : 0), _queue, ^{
         if (self->_closing)
             return;
-        if (index == 4) {
+        if (index == (decode ? 8 : 4)) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (discard)
                     [self cancel];
+                if (disconnect) {
+                    CHECK(![self checkDisplays]);
+                    self->_layout = @{@"removed": @1};
+                    CHECK([self checkDisplays]);
+                }
+                if (interruption)
+                    [self stream:testStream() didStopWithError:interruption];
                 [self stop];
             });
             return;
@@ -57,7 +67,7 @@ SCStream *testStream(void) { return (id)[TCSyntheticStream new]; }
         uint32_t *row = CVPixelBufferGetBaseAddress(pixels);
         for (int y = 0; y < 180; ++y) {
             for (int x = 0; x < 320; ++x)
-                row[x] = (index & 1) ? 0xffffffff : 0xff000000;
+                row[x] = (decode ? index > 0 : index & 1) ? 0xffffffff : 0xff000000;
             row += CVPixelBufferGetBytesPerRow(pixels) / sizeof(*row);
         }
         CHECK(CVPixelBufferUnlockBaseAddress(pixels, 0) == kCVReturnSuccess);
@@ -76,20 +86,58 @@ SCStream *testStream(void) { return (id)[TCSyntheticStream new]; }
 }
 @end
 
+// Decode the finalized track and verify its dimensions, timestamps and black-to-white transition.
+static void checkVideo(NSURL *file) {
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:file options:nil];
+    __block AVAssetTrack *track = nil;
+    [asset loadTracksWithMediaType:AVMediaTypeVideo completionHandler:^(NSArray<AVAssetTrack *> *tracks, NSError *error) {
+        CHECK(!error && tracks.count == 1);
+        dispatch_async(dispatch_get_main_queue(), ^{ track = tracks.firstObject; });
+    }];
+    while (!track)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:NULL];
+    AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track
+        outputSettings:@{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)}];
+    CHECK([reader canAddOutput:output]);
+    [reader addOutput:output];
+    CHECK([reader startReading]);
+    double previous = -1;
+    BOOL white = NO;
+    CMSampleBufferRef sample;
+    while ((sample = [output copyNextSampleBuffer])) {
+        CVPixelBufferRef pixels = CMSampleBufferGetImageBuffer(sample);
+        CHECK(pixels && CVPixelBufferGetWidth(pixels) == 320 && CVPixelBufferGetHeight(pixels) == 180);
+        CHECK(CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess);
+        uint8_t blue = *(uint8_t *)CVPixelBufferGetBaseAddress(pixels);
+        CHECK(CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess);
+        double time = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
+        CHECK(time >= 0 && time > previous && time < 10);
+        if (previous < 0)
+            CHECK(blue < 48);
+        white |= blue > 200;
+        previous = time;
+        CFRelease(sample);
+    }
+    CHECK(reader.status == AVAssetReaderStatusCompleted && white && previous > 0);
+}
+
 // Start counting frames only once the first one has reached the encoder.
 static TCRecorder *recordOnce(NSURL *folder) {
     TCRecorder *recorder = [TCRecorder new];
     __weak TCRecorder *weakRecorder = recorder;
     __block BOOL started = NO, done = NO;
+    __block NSURL *output = nil;
     recorder.started = ^{
         CHECK(!started && !done);
         started = YES;
         [weakRecorder enqueueFrame:1];
     };
     recorder.finished = ^(NSURL *file, NSError *error) {
-        if (error)
+        if (error && error != interruption)
             NSLog(@"%@", error);
-        CHECK(started && !done && weakRecorder.stopping && !error);
+        CHECK(started && !done && weakRecorder.stopping && weakRecorder.displayChanged == disconnect);
+        CHECK(error == (disconnect ? nil : interruption));
         NSFileManager *files = NSFileManager.defaultManager;
         if (discard) {
             CHECK(!file && weakRecorder.cancelled);
@@ -97,7 +145,7 @@ static TCRecorder *recordOnce(NSURL *folder) {
             CHECK(outputs && !outputs.count);
         } else {
             CHECK(file && [files attributesOfItemAtPath:file.path error:NULL].fileSize > 0);
-            CHECK([files removeItemAtURL:file error:NULL]);
+            output = file;
         }
         done = YES;
     };
@@ -106,7 +154,27 @@ static TCRecorder *recordOnce(NSURL *folder) {
     while (!done)
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     CHECK(recorder.stopping);
+    if (decode)
+        checkVideo(output);
+    if (output)
+        CHECK([NSFileManager.defaultManager removeItemAtURL:output error:NULL]);
     return recorder;
+}
+
+// Check normal stops and distinguish stream errors from an interrupted display.
+void testRecordingOutput(BOOL interrupt) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *folder = [files.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    CHECK([files createDirectoryAtURL:folder withIntermediateDirectories:NO attributes:nil error:NULL]);
+    decode = YES;
+    if (interrupt)
+        interruption = [NSError errorWithDomain:SCStreamErrorDomain code:-1 userInfo:nil];
+    recordOnce(folder);
+    if (interrupt) {
+        disconnect = YES;
+        recordOnce(folder);
+    }
+    CHECK([files removeItemAtURL:folder error:NULL]);
 }
 
 typedef struct {
@@ -128,7 +196,9 @@ static Resources sample(int round) {
 }
 
 // Match the Windows warmup, sampling interval and optional extended run.
-void testLeaks(BOOL recording) {
+void testLeaks(const char *suite) {
+    BOOL recording = !strcmp(suite, "recording_leak");
+    BOOL scrolling = !strcmp(suite, "scrolling_leak");
     const char *value = getenv("TICAP_LEAK_ROUNDS");
     CHECK(!value || !*value || !strcmp(value, "50") || !strcmp(value, "500"));
     int rounds = value && *value ? atoi(value) : 50;
@@ -144,7 +214,9 @@ void testLeaks(BOOL recording) {
             if (recording) {
                 discard = i == 1 - warmup;
                 [sessions addObject:recordOnce(folder)];
-            } else
+            } else if (scrolling)
+                [sessions addObject:testScrolling(i % 2 != 0, i % 4 == 1)];
+            else
                 [sessions addObject:testEditor(i % 2 != 0)];
         }
         if (i < 0 || i % batch)

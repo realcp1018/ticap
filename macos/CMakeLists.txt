@@ -17,8 +17,9 @@ add_executable(ticap MACOSX_BUNDLE main.m ${capture_sources} ${plist_strings}
     settings/Preferences.m
     resources/TiCap.icns)
 if(BUILD_TESTING)
-    # The recording fixture includes Recorder.m to feed the encoder without capturing a screen.
-    add_executable(ticap_tests ../tests/macos.m ../tests/macos_leaks.m ${capture_sources})
+    # The tests include Selector.m and Recorder.m with synthetic display inputs.
+    list(REMOVE_ITEM capture_sources capture/Selector.m)
+    add_executable(ticap_tests ../tests/macos.m ../tests/macos_capture.m ../tests/macos_leaks.m ${capture_sources})
     target_include_directories(ticap_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 set_source_files_properties(resources/TiCap.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)

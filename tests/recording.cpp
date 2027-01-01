@@ -4,12 +4,15 @@
 #include "capture/recording_files.h"
 
 extern "C" HWND recordingWindow;
+extern "C" BOOL failCapture;
 
-// Identify the worker when requesting a normal stop on its fourth synthetic frame.
+// Stop or interrupt the writer after three complete synthetic frames.
 static BOOL testStretchBlt(HDC dc, int x, int y, int w, int h, HDC, int, int, int, int, DWORD) {
     static thread_local int frames;
+    if (failCapture && frames == 3)
+        return FALSE;
     return PatBlt(dc, x, y, w, h, frames % 2 ? WHITENESS : BLACKNESS) &&
-           (++frames != 4 || PostMessageW(recordingWindow, WM_COMMAND, RECORD, GetCurrentThreadId()));
+           (++frames != 4 || PostMessageW(recordingWindow, WM_COMMAND, RECORD, 0));
 }
 
 // Exercise cursor drawing at a fixed point without querying the user's cursor.
@@ -26,6 +29,52 @@ static BOOL testCursorInfo(CURSORINFO *cursor) {
 #include "capture/mp4_writer.cpp"
 #undef GetCursorInfo
 #undef StretchBlt
+
+// Decode the saved H.264 track and inspect luminance away from the cursor.
+extern "C" void checkVideo(const WCHAR *path) {
+    ComPtr<IMFSourceReader> reader;
+    CHECK(SUCCEEDED(MFCreateSourceReaderFromURL(path, nullptr, &reader)));
+    constexpr DWORD stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+    ComPtr<IMFMediaType> type;
+    CHECK(SUCCEEDED(reader->GetNativeMediaType(stream, 0, &type)));
+    GUID codec;
+    UINT32 width, height;
+    CHECK(SUCCEEDED(type->GetGUID(MF_MT_SUBTYPE, &codec)) && codec == MFVideoFormat_H264);
+    CHECK(SUCCEEDED(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height)));
+    CHECK(width == 320 && height == 180);
+    PROPVARIANT duration = {};
+    CHECK(SUCCEEDED(reader->GetPresentationAttribute(static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE),
+                                                     MF_PD_DURATION, &duration)));
+    CHECK(duration.vt == VT_UI8 && duration.uhVal.QuadPart > 0 && duration.uhVal.QuadPart < 100000000);
+    CHECK(SUCCEEDED(MFCreateMediaType(type.ReleaseAndGetAddressOf())));
+    CHECK(SUCCEEDED(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video)));
+    CHECK(SUCCEEDED(type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12)));
+    CHECK(SUCCEEDED(reader->SetCurrentMediaType(stream, nullptr, type.Get())));
+    LONGLONG previous = -1;
+    int frames = 0;
+    for (;;) {
+        ComPtr<IMFSample> sample;
+        DWORD flags;
+        LONGLONG time;
+        CHECK(SUCCEEDED(reader->ReadSample(stream, 0, nullptr, &flags, &time, &sample)));
+        CHECK(!(flags & MF_SOURCE_READERF_ERROR));
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM)
+            break;
+        if (!sample)
+            continue;
+        CHECK(time > previous && static_cast<ULONGLONG>(time) < duration.uhVal.QuadPart);
+        previous = time;
+        ComPtr<IMFMediaBuffer> buffer;
+        CHECK(SUCCEEDED(sample->ConvertToContiguousBuffer(&buffer)));
+        BYTE *data;
+        DWORD length;
+        CHECK(SUCCEEDED(buffer->Lock(&data, nullptr, &length)) && length >= width * height);
+        CHECK(frames % 2 ? data[width / 2] > 200 : data[width / 2] < 48);
+        CHECK(SUCCEEDED(buffer->Unlock()));
+        ++frames;
+    }
+    CHECK(frames >= 3);
+}
 
 // Exercise the deletion predicate with synthetic metadata, never the user's files.
 extern "C" void testRecordingCleanup(void) {

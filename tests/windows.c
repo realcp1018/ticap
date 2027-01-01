@@ -2,15 +2,123 @@
 #include "capture/screenshot_editor.h"
 #include "ui/screenshot_tools.h"
 #include "ui/toolbar.h"
+#include "scroll_page.h"
+#include <shellapi.h>
 
-// Exercise the selector and scrolling capture with in-memory bitmaps.
+// Keep the pointer on the primary display and reserve an extra strip for Alt+Enter.
+static int testScreenMetric(int metric) {
+    return GetSystemMetrics(metric) + (metric == SM_CXVIRTUALSCREEN ? 320 : 0);
+}
+
+#define GetSystemMetrics testScreenMetric
+#define GetCursorPos(point) ((point)->x = (point)->y = 0, TRUE)
 #include "capture/selection.c"
+#undef GetCursorPos
+#undef GetSystemMetrics
+
+static HWND escapeOwner, enterOwner;
+
+// Exercise the session shortcuts without taking keys away from the user's desktop.
+static BOOL registerScrollKey(HWND window, int id, UINT mods, UINT key) {
+    HWND *ownerWindow = id == SHOT_COPY ? &enterOwner : &escapeOwner;
+    CHECK(!*ownerWindow && mods == MOD_NOREPEAT);
+    CHECK((id == SHOT_COPY && key == VK_RETURN) || (id == SHOT_CANCEL && key == VK_ESCAPE));
+    *ownerWindow = window;
+    return TRUE;
+}
+
+// Require the same selection window to release each registered shortcut.
+static BOOL unregisterScrollKey(HWND window, int id) {
+    HWND *ownerWindow = id == SHOT_COPY ? &enterOwner : &escapeOwner;
+    CHECK(*ownerWindow == window && (id == SHOT_COPY || id == SHOT_CANCEL));
+    *ownerWindow = NULL;
+    return TRUE;
+}
+
+// The noninteractive desktop is hidden, so inspect each window's own visibility flag.
+static BOOL scrollWindowVisible(HWND window) {
+    return (GetWindowLongW(window, GWL_STYLE) & WS_VISIBLE) != 0;
+}
+
+// A private bitmap needs neither desktop pixels nor compositor synchronization.
+static HDC page;
+static int offset;
+static HWND targetWindow, activeWindow;
+#define RegisterHotKey registerScrollKey
+#define UnregisterHotKey unregisterScrollKey
+#define IsWindowVisible scrollWindowVisible
+// The shade must be visible when the compositor first sees the live selection.
+#define DwmFlush() CHECK(scrollWindowVisible(scroll.shade))
+#define WindowFromPoint(point) targetWindow
+#define GetForegroundWindow() activeWindow
+#define BitBlt(dc, x, y, w, h, src, sx, sy, op) BitBlt(dc, x, y, w, h, page, 0, offset, SRCCOPY)
 #include "capture/scrolling.c"
+#undef BitBlt
+#undef GetForegroundWindow
+#undef WindowFromPoint
+#undef DwmFlush
+#undef IsWindowVisible
+#undef UnregisterHotKey
+#undef RegisterHotKey
 
 void testRecordingSize(void);
 void testRecordingStop(void);
 void testRecordingCleanup(void);
-void testLeaks(BOOL recording);
+void testRecordingOutput(BOOL interrupt);
+void testLeaks(const char *suite);
+
+static RECT recorded;
+
+// Capture the synchronous recording request before the selector releases its area.
+static LRESULT CALLBACK testOwner(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == RECORD_START) {
+        CHECK(!HIWORD(wp) && IsRectEmpty(&recorded));
+        recorded = *(RECT *)lp;
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// Exercise Enter and Alt+Enter with distinguishable monitor and desktop bounds.
+static void testFullscreenKeys(void) {
+    WNDCLASSW wc = {.lpfnWndProc = testOwner, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"TestOwner"};
+    CHECK(RegisterClassW(&wc));
+    HWND toolbar = CreateWindowW(wc.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+    wc.lpfnWndProc = selectProc;
+    wc.lpszClassName = L"TestSelector";
+    CHECK(toolbar && RegisterClassW(&wc));
+    int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    bounds = (RECT){0, 0, testScreenMetric(SM_CXVIRTUALSCREEN), testScreenMetric(SM_CYVIRTUALSCREEN)};
+    MONITORINFO monitor = {.cbSize = sizeof(monitor)};
+    POINT pointer = {0, 0};
+    CHECK(GetMonitorInfoW(MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST), &monitor));
+    for (int i = 0; i < 4; ++i) {
+        BOOL all = i & 1;
+        recording = i >= 2;
+        owner = toolbar;
+        desktop = CreateCompatibleDC(NULL);
+        HWND window = CreateWindowW(wc.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+        CHECK(desktop && window);
+        SetRectEmpty(&recorded);
+        RECT expected = all ? bounds : monitor.rcMonitor;
+        if (!all)
+            OffsetRect(&expected, -x, -y);
+        UINT msg = all ? WM_SYSKEYDOWN : WM_KEYDOWN;
+        LPARAM flags = MAKELPARAM(1, all ? KF_ALTDOWN : 0);
+        SendMessageW(window, msg, VK_RETURN, flags);
+        if (recording) {
+            OffsetRect(&expected, x, y);
+            CHECK(EqualRect(&recorded, &expected) && !editing);
+        } else {
+            CHECK(editing && EqualRect(&selection, &expected));
+            SendMessageW(window, msg, VK_RETURN, flags | MAKELPARAM(0, KF_REPEAT));
+            CHECK(editing && IsWindow(window) && IsRectEmpty(&recorded));
+            SendMessageW(window, WM_CLOSE, 0, 0);
+        }
+        CHECK(!IsWindow(window) && !desktopSelectionActive());
+    }
+    DestroyWindow(toolbar);
+}
 
 // Include a monitor's last pixel in either drag direction, but ignore empty gestures.
 static void testSelection(void) {
@@ -39,6 +147,7 @@ static void testSelection(void) {
     limitCrop = resizeSelection(crop, EDGE_RIGHT | EDGE_BOTTOM, (ToolbarPoint){124, 62},
                                 (ToolbarPoint){319, 179}, screen);
     CHECK(limitCrop.right == screen.right && limitCrop.bottom == screen.bottom);
+    testFullscreenKeys();
 }
 
 // Check that the hint has transparent corners, a blended arc and an even one-pixel rim.
@@ -85,23 +194,12 @@ static void testTooltip(void) {
 static ShotTool selected;
 static BOOL canUndo, optionsHidden;
 
-// Keep synthetic screenshots off the system clipboard.
-BOOL publishClipboard(HWND window, UINT format, HANDLE data) {
-    (void)window;
-    (void)format;
-    (void)data;
-    return FALSE;
+// A failed file transfer must not silently fall back to a tray notification.
+void notifyCopyFailure(const WCHAR *path, BOOL changed) {
+    (void)path;
+    (void)changed;
+    CHECK(FALSE);
 }
-
-// Suppress desktop notifications in the test process.
-void showCaptureSuccess(RECT area, const WCHAR *message, UINT duration) {
-    (void)area;
-    (void)message;
-    (void)duration;
-}
-
-// The test creates no notification window.
-void dismissCaptureNotice(void) {}
 
 // Supply the editor with a tool without creating visible toolbar windows.
 BOOL showScreenshotTools(HWND parent, RECT area) {
@@ -119,11 +217,10 @@ void hideScreenshotOptions(void) { optionsHidden = TRUE; }
 // The test toolbar has no windows to release.
 void closeScreenshotTools(void) {}
 
-// The synthetic editor never opens a live scrolling session.
+// Reserve a fixed toolbar outside the synthetic viewport.
 int lockScrollingTools(RECT area, RECT *rows) {
-    (void)area;
-    (void)rows;
-    return 0;
+    SetRect(rows, 0, area.bottom + 8, 96, area.bottom + 46);
+    return 96;
 }
 
 // Track the undo state reported by the real editor.
@@ -408,15 +505,162 @@ static void testScrollingCopy(void) {
     DeleteObject(result);
 }
 
+// Exercise the real capture timer, focus change, stitching, completion and teardown.
+void testScrolling(BOOL copy) {
+    HWND window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC",
+                                  NULL, WS_POPUP | WS_VISIBLE, 0, 0, 320, 240, NULL, NULL, NULL, NULL);
+    targetWindow = CreateWindowW(L"STATIC", NULL, WS_POPUP, 0, 0, 320, 240, NULL, NULL, NULL, NULL);
+    uint32_t *pixels;
+    HBITMAP source = surface(PAGE_WIDTH, VIEW_HEIGHT + SCROLL_STEP, &pixels);
+    page = CreateCompatibleDC(NULL);
+    CHECK(window && targetWindow && source && page && SelectObject(page, source));
+    fillScrollPage(pixels);
+    offset = 0;
+    RECT area = {8, 8, 8 + PAGE_WIDTH, 8 + VIEW_HEIGHT};
+    activeWindow = window;
+    CHECK(!beginScrolling(window, area) && scroll.image.rows == VIEW_HEIGHT);
+    CHECK(escapeOwner == window && enterOwner == window);
+    HWND shade = scroll.shade;
+    CHECK(SendMessageW(shade, WM_MOUSEACTIVATE, (WPARAM)shade,
+                       MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN)) == MA_NOACTIVATEANDEAT);
+    HRGN region = CreateRectRgn(0, 0, 0, 0);
+    CHECK(GetWindowRgn(shade, region) != ERROR && PtInRegion(region, 2, 2));
+    CHECK(!PtInRegion(region, area.left, area.top) && !PtInRegion(region, area.right - 1, area.bottom - 1));
+    CHECK(PtInRegion(region, area.right, area.bottom));
+    DeleteObject(region);
+    CHECK(wheelTarget(scroll.center, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA)) == targetWindow);
+    CHECK(scroll.image.wheelDirection == SCROLL_DOWN);
+    offset = SCROLL_STEP;
+    activeWindow = NULL;
+    CHECK(scrollingMessage(window, WM_TIMER, 1, 0) == EDIT_HANDLED);
+    CHECK(scrollWindowVisible(shade) && !enterOwner && escapeOwner == window);
+    CHECK(!scroll.warning && scroll.image.rows == VIEW_HEIGHT);
+    activeWindow = targetWindow;
+    scrollForegroundChanged(scroll.focusHook, EVENT_SYSTEM_FOREGROUND, activeWindow, 0, 0, 0, 0);
+    CHECK(scrollWindowVisible(shade) && enterOwner == window);
+    activeWindow = GetDesktopWindow();
+    scrollForegroundChanged(scroll.focusHook, EVENT_SYSTEM_FOREGROUND, activeWindow, 0, 0, 0, 0);
+    CHECK(!scrollWindowVisible(shade) && !enterOwner && escapeOwner == window);
+    CHECK(scrollingMessage(window, WM_HOTKEY, SHOT_COPY, MAKELPARAM(0, VK_RETURN)) == EDIT_HANDLED);
+    CHECK(scrollingMessage(window, WM_TIMER, 1, 0) == EDIT_HANDLED);
+    CHECK(scroll.warning && scroll.status == UI(RETURN_TO_WINDOW) && scroll.image.rows == VIEW_HEIGHT);
+    activeWindow = NULL;
+    scrollForegroundChanged(scroll.focusHook, EVENT_SYSTEM_FOREGROUND, activeWindow, 0, 0, 0, 0);
+    CHECK(!scrollWindowVisible(shade) && !enterOwner);
+    activeWindow = targetWindow;
+    scrollForegroundChanged(scroll.focusHook, EVENT_SYSTEM_FOREGROUND, activeWindow, 0, 0, 0, 0);
+    CHECK(scrollWindowVisible(shade) && enterOwner == window);
+    memset(pixels, 0, PAGE_WIDTH * (VIEW_HEIGHT + SCROLL_STEP) * sizeof(*pixels));
+    sampleManual(window);
+    sampleManual(window);
+    CHECK(scroll.warning && scroll.status == UI(SCROLL_RECOVER_UP) && scroll.image.rows == VIEW_HEIGHT);
+    fillScrollPage(pixels);
+    CHECK(scrollingMessage(window, WM_TIMER, 1, 0) == EDIT_HANDLED);
+    CHECK(!scroll.warning && scroll.status == UI(SCROLL_DOWN));
+    CHECK(scroll.image.direction == SCROLL_DOWN && scroll.image.rows == VIEW_HEIGHT + SCROLL_STEP);
+    offset = 0;
+    sampleManual(window);
+    CHECK(scroll.warning && scroll.status == UI(SCROLL_RECOVER_DOWN) && scroll.image.rows == VIEW_HEIGHT + SCROLL_STEP);
+    offset = SCROLL_STEP;
+    sampleManual(window);
+    CHECK(!scroll.warning && scroll.status == UI(SCROLL_DOWN));
+    CHECK(scrollingMessage(window, WM_KEYDOWN, VK_RETURN, MAKELPARAM(1, KF_REPEAT)) == EDIT_HANDLED);
+    CHECK(!scroll.wheelHook && scrollingMessage(window, WM_KEYDOWN, VK_ESCAPE, 0) == EDIT_CANCEL);
+    CHECK(scrollingMessage(window, WM_KEYDOWN, VK_RETURN, 0) == EDIT_COPY);
+    int action = copy ? scrollingMessage(enterOwner, WM_HOTKEY, SHOT_COPY, MAKELPARAM(0, VK_RETURN))
+                      : scrollingMessage(escapeOwner, WM_HOTKEY, SHOT_CANCEL, MAKELPARAM(0, VK_ESCAPE));
+    CHECK(action == (copy ? EDIT_COPY : EDIT_CANCEL));
+    HBITMAP result = endScrolling(window, action == EDIT_COPY);
+    CHECK(!enterOwner && !escapeOwner && !IsWindow(shade));
+    CHECK(!scroll.image.last && !scroll.dc && !scroll.bitmap && !KillTimer(window, 1));
+    if (copy) {
+        BITMAP info;
+        CHECK(result && GetObjectW(result, sizeof(info), &info));
+        CHECK(info.bmWidth == PAGE_WIDTH && info.bmHeight == VIEW_HEIGHT + SCROLL_STEP);
+        CHECK(SelectObject(page, result));
+        for (int y = 0; y < info.bmHeight; ++y)
+            CHECK(GetPixel(page, 7, y) == pixels[y * PAGE_WIDTH + 7]);
+    } else
+        CHECK(!result);
+    DeleteDC(page);
+    if (result) DeleteObject(result);
+    DeleteObject(source);
+    DestroyWindow(targetWindow);
+    DestroyWindow(window);
+}
+
+// Try to publish while another thread holds the test clipboard open.
+static DWORD WINAPI tryBusyClipboard(void *context) {
+    HBITMAP image = CreateBitmap(8, 8, 1, 32, NULL);
+    CHECK(image && !publishClipboard((HWND)context, CF_BITMAP, image));
+    CHECK(DeleteObject(image));
+    return 0;
+}
+
+// Keep visible capture windows and clipboard changes off the user's desktop.
+static void isolateDesktop(void) {
+    WCHAR name[64];
+    swprintf_s(name, ARRAYSIZE(name), L"TiCapTest-%lu", GetCurrentProcessId());
+    HWINSTA station = CreateWindowStationW(name, CWF_CREATE_ONLY, WINSTA_ALL_ACCESS, NULL);
+    CHECK(station && SetProcessWindowStation(station));
+    HDESK desk = CreateDesktopW(L"Default", NULL, NULL, 0, GENERIC_ALL, NULL);
+    CHECK(desk && SetThreadDesktop(desk));
+}
+
+// Use a noninteractive window station so the desktop clipboard is never opened.
+static void testClipboard(void) {
+    isolateDesktop();
+    HWND window = CreateWindowW(L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    CHECK(window);
+    owner = window;
+    bounds = (RECT){0, 0, 64, 64};
+    selection = (RECT){4, 8, 60, 40};
+    desktop = CreateCompatibleDC(NULL);
+    frame = CreateBitmap(64, 64, 1, 32, NULL);
+    CHECK(desktop && frame && SelectObject(desktop, frame));
+    CHECK(SetPixelV(desktop, 5, 10, RGB(255, 0, 0)));
+    finish(CAPTURE_REGION, FALSE, NULL);
+    CHECK(OpenClipboard(NULL));
+    HBITMAP pasted = GetClipboardData(CF_BITMAP);
+    BITMAP info;
+    CHECK(pasted && GetObjectW(pasted, sizeof(info), &info) && info.bmWidth == 56 && info.bmHeight == 32);
+    HDC dc = CreateCompatibleDC(NULL);
+    CHECK(dc && SelectObject(dc, pasted) && GetPixel(dc, 1, 2) == RGB(255, 0, 0));
+    DeleteDC(dc);
+    CHECK(CloseClipboard());
+    const WCHAR *path = L"C:\\TiCap Test\\录屏.mp4";
+    showRecordingResult(window, selection, path, S_OK, FALSE, TRUE);
+    CHECK(OpenClipboard(NULL));
+    HDROP files = GetClipboardData(CF_HDROP);
+    WCHAR actual[MAX_PATH];
+    CHECK(files && DragQueryFileW(files, 0xffffffff, NULL, 0) == 1);
+    CHECK(DragQueryFileW(files, 0, actual, MAX_PATH) && !wcscmp(actual, path));
+    DWORD sequence = GetClipboardSequenceNumber();
+    HANDLE thread = CreateThread(NULL, 0, tryBusyClipboard, window, 0, NULL);
+    CHECK(thread && WaitForSingleObject(thread, 3000) == WAIT_OBJECT_0);
+    CloseHandle(thread);
+    CHECK(CloseClipboard());
+    owner = window;
+    finish(CAPTURE_CANCEL, FALSE, NULL);
+    showRecordingResult(window, selection, path, S_FALSE, FALSE, TRUE);
+    showRecordingResult(window, selection, path, S_OK, FALSE, FALSE);
+    CHECK(GetClipboardSequenceNumber() == sequence);
+    dismissCaptureNotice();
+    DestroyWindow(window);
+}
+
 // Run each suite in its own CTest process.
 int main(int argc, char **argv) {
     CHECK(argc == 2);
+    if (!strcmp(argv[1], "editor") || !strcmp(argv[1], "scrolling_leak"))
+        isolateDesktop();
     if (!strcmp(argv[1], "selection")) testSelection();
     else if (!strcmp(argv[1], "recording_size")) testRecordingSize();
     else if (!strcmp(argv[1], "editor")) {
         testEditor(SHOT_UNDO);
         testText();
         testScrollingCopy();
+        testScrolling(TRUE);
     }
     else if (!strcmp(argv[1], "recording_stop")) testRecordingStop();
     else if (!strcmp(argv[1], "tooltip")) {
@@ -424,8 +668,11 @@ int main(int argc, char **argv) {
         testToolbarFrame();
     }
     else if (!strcmp(argv[1], "recording_cleanup")) testRecordingCleanup();
-    else if (!strcmp(argv[1], "screenshot_leak")) testLeaks(FALSE);
-    else if (!strcmp(argv[1], "recording_leak")) testLeaks(TRUE);
+    else if (!strcmp(argv[1], "clipboard")) testClipboard();
+    else if (!strcmp(argv[1], "recording_output")) testRecordingOutput(FALSE);
+    else if (!strcmp(argv[1], "recording_interrupt")) testRecordingOutput(TRUE);
+    else if (!strcmp(argv[1], "screenshot_leak") || !strcmp(argv[1], "scrolling_leak") ||
+             !strcmp(argv[1], "recording_leak")) testLeaks(argv[1]);
     else return EXIT_FAILURE;
     return 0;
 }

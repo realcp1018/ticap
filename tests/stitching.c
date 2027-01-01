@@ -44,7 +44,7 @@ static void checkPage(int fixed, int direction) {
             for (int x = 0; x < W; ++x)
                 frame[indexAt(x, y, H, direction)] = view[y * W + x];
         CHECK(scrollAppend(&image, frame) == SCROLL_ADDED);
-        CHECK(image.direction == (i ? direction : SCROLL_UNSET));
+        CHECK(!image.recovering && image.direction == (i ? direction : SCROLL_UNSET));
         int length = offsets[i] + H;
         CHECK(image.rows == (horizontal ? W : length) && image.columns == (horizontal ? length : W));
         scrollRender(&image, output, image.columns, image.rows);
@@ -55,12 +55,17 @@ static void checkPage(int fixed, int direction) {
         }
         CHECK(scrollAppend(&image, frame) == SCROLL_STILL);
         if (i == 2) {
-            viewport(67, fixed);
-            for (int y = 0; y < H; ++y)
-                for (int x = 0; x < W; ++x)
-                    frame[indexAt(x, y, H, direction)] = view[y * W + x];
-            CHECK(scrollAppend(&image, frame) == SCROLL_UNCLEAR);
-            CHECK(image.direction == direction);
+            // Jump past the overlap, then go too far in the other direction.
+            const int opposite[] = {SCROLL_UNSET, SCROLL_UP, SCROLL_DOWN, SCROLL_LEFT, SCROLL_RIGHT};
+            for (int j = 0; j < 2; ++j) {
+                viewport(j ? 67 : 840, fixed);
+                for (int y = 0; y < H; ++y)
+                    for (int x = 0; x < W; ++x)
+                        frame[indexAt(x, y, H, direction)] = view[y * W + x];
+                CHECK(scrollAppend(&image, frame) == SCROLL_UNCLEAR);
+                CHECK(image.direction == direction && image.recovering);
+                CHECK(image.recoveryDirection == (j ? direction : opposite[direction]));
+            }
         }
     }
     if (direction == SCROLL_DOWN) {
@@ -86,11 +91,36 @@ static void checkPage(int fixed, int direction) {
     scrollClear(&image);
 }
 
+// Overshooting the starting view on the way back must not lock the opposite direction.
+static void checkRollback(int direction) {
+    int step = direction == SCROLL_DOWN ? 67 : -67;
+    ScrollImage image = {.width = W, .height = H};
+    viewport(400, 0);
+    CHECK(scrollAppend(&image, view) == SCROLL_ADDED);
+    image.wheelDirection = direction;
+    viewport(400 + 5 * step, 0);
+    CHECK(scrollAppend(&image, view) == SCROLL_UNCLEAR);
+    image.wheelDirection = direction == SCROLL_DOWN ? SCROLL_UP : SCROLL_DOWN;
+    CHECK(image.recovering && image.recoveryDirection == image.wheelDirection);
+    viewport(400, 0);
+    CHECK(scrollAppend(&image, view) == SCROLL_STILL && !image.recovering);
+    viewport(400 - step, 0);
+    CHECK(scrollAppend(&image, view) == SCROLL_UNCLEAR);
+    CHECK(image.direction == SCROLL_UNSET && image.rows == H);
+    CHECK(image.recoveryDirection == direction);
+    viewport(400 + step, 0);
+    CHECK(scrollAppend(&image, view) == SCROLL_ADDED);
+    CHECK(image.direction == direction && image.rows == H + 67);
+    scrollClear(&image);
+}
+
 // Reject ambiguous repetitions and blank frames, and leave a capped result intact.
 int main(void) {
     CHECK(!scrollSizeAllowed(0, 12) && !scrollSizeAllowed(16384, 8192));
     CHECK(scrollSizeAllowed(3840, 2160));
     makePage();
+    checkRollback(SCROLL_DOWN);
+    checkRollback(SCROLL_UP);
     for (int d = SCROLL_DOWN; d <= SCROLL_LEFT; ++d) {
         checkPage(0, d);
         checkPage(1, d);
@@ -114,6 +144,7 @@ int main(void) {
     CHECK(scrollAppend(&image, view) == SCROLL_ADDED);
     viewport(47, 0);
     CHECK(scrollAppend(&image, view) == SCROLL_UNCLEAR);
+    CHECK(image.recovering && image.recoveryDirection == SCROLL_UNSET);
     memset(view, 0xff, sizeof(view));
     CHECK(scrollAppend(&image, view) == SCROLL_UNCLEAR);
     scrollClear(&image);

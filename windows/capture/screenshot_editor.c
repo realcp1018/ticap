@@ -727,6 +727,8 @@ static int escapeEdit(HWND hwnd) {
         fitInput();
         return EDIT_HANDLED;
     }
+    if (!input)
+        return EDIT_DESELECT;
     if (!finishInput(hwnd, INPUT_KEEP))
         return EDIT_ERROR;
     return deselectScreenshotTool() ? EDIT_HANDLED : EDIT_DESELECT;
@@ -768,6 +770,7 @@ int screenshotEditMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ShotTool tool = screenshotTool();
         if (!PtInRect(&area, p) || !tool.kind || pending)
             return EDIT_HANDLED;
+        hideScreenshotOptions();
         anchor = p;
         if (tool.kind == SHOT_TEXT)
             return startInput(hwnd, tool, p) ? EDIT_HANDLED : EDIT_ERROR;
@@ -870,6 +873,7 @@ int screenshotEditMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_COMMAND:
         if (input && (HWND)lp == input && HIWORD(wp) == EN_CHANGE && inputFont) {
+            hideScreenshotOptions();
             fitInput();
             return EDIT_HANDLED;
         }

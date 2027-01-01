@@ -53,7 +53,8 @@ TiCap saves recordings as MP4 files in `Videos\TiCap` by default. To change the 
 - With the text tool selected, click existing text to edit it or drag its border to move it. Click a blank spot inside the selection to add another text box.
 - While typing, `Enter`, `Shift+Enter`, `Ctrl+Enter`, and `Alt+Enter` all start a new line. Press `Esc` to keep the text and exit the text tool.
 - If you’re dragging, drawing, or composing text with an input method, `Esc` cancels that action first.
-- With a tool selected, `Esc` deselects it and keeps your annotations. With no tool selected, `Esc` clears the selection and annotations so you can select a new area.
+- The options row hides when you start an annotation. Keep drawing with the same style or click the active tool to show its options again.
+- When no edit is in progress, press `Esc` to clear the selection and annotations and select a new area.
 
 </details>
 

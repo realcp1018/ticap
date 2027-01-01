@@ -82,7 +82,7 @@ static void testTooltip(void) {
 }
 
 static ShotTool selected;
-static BOOL canUndo;
+static BOOL canUndo, optionsHidden;
 
 // Keep synthetic screenshots off the system clipboard.
 BOOL publishClipboard(HWND window, UINT format, HANDLE data) {
@@ -112,6 +112,9 @@ BOOL showScreenshotTools(HWND parent, RECT area) {
 // The test toolbar has no windows to move during a resize.
 void positionScreenshotTools(const RECT *area) { (void)area; }
 
+// Track automatic collapse separately from the selected drawing tool.
+void hideScreenshotOptions(void) { optionsHidden = TRUE; }
+
 // The test toolbar has no windows to release.
 void closeScreenshotTools(void) {}
 
@@ -124,7 +127,7 @@ ShotTool screenshotTool(void) { return selected; }
 // Track the palette restored by clicking an existing annotation.
 void selectScreenshotText(ShotTool tool) { selected = tool; }
 
-// Match the toolbar's second click on an active tool.
+// Reset the active tool when Escape ends text input.
 BOOL deselectScreenshotTool(void) {
     if (!selected.kind)
         return FALSE;
@@ -339,19 +342,19 @@ void testEditor(int command) {
     drawScreenshotEdit(preview, area);
     CHECK(canUndo && GetPixel(preview, 18, 35) == selected.color && GetPixel(preview, 44, 35) == RGB(255, 255, 255));
     if (command == SHOT_UNDO) {
-        // Escape cancels just the live mosaic, then the tool, then the selection.
+        // Escape cancels a live mosaic first, then returns directly to region selection.
         COLORREF arrow = selected.color;
         selected = (ShotTool){.kind = SHOT_MOSAIC, .size = 12, .grain = 8};
+        optionsHidden = FALSE;
         CHECK(screenshotEditMessage(window, WM_LBUTTONDOWN, 0, MAKELPARAM(25, 16)) == EDIT_HANDLED);
+        CHECK(optionsHidden && selected.kind == SHOT_MOSAIC);
         drawScreenshotEdit(preview, selection);
         CHECK(GetPixel(preview, 30, 16) != 0);
         CHECK(screenshotEditMessage(window, WM_KEYDOWN, VK_ESCAPE, 0) == EDIT_HANDLED);
         CHECK(screenshotEditMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(25, 16)) == EDIT_HANDLED);
         drawScreenshotEdit(preview, selection);
         CHECK(selected.kind == SHOT_MOSAIC && GetPixel(preview, 30, 16) == 0);
-        CHECK(screenshotEditMessage(window, WM_KEYDOWN, VK_ESCAPE, 0) == EDIT_HANDLED);
-        drawScreenshotEdit(preview, selection);
-        CHECK(selected.kind == SHOT_NONE && canUndo && GetPixel(preview, 18, 35) == arrow);
+        CHECK(canUndo && GetPixel(preview, 18, 35) == arrow);
         CHECK(screenshotEditMessage(window, WM_KEYDOWN, VK_ESCAPE, 0) == EDIT_DESELECT);
         CHECK(screenshotEditMessage(window, WM_COMMAND, SHOT_UNDO, 0) == EDIT_HANDLED);
         drawScreenshotEdit(preview, area);

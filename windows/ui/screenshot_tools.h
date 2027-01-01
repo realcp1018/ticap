@@ -12,6 +12,7 @@ typedef struct {
 // Anchor both rows to one monitor, using the selection window's coordinates.
 BOOL showScreenshotTools(HWND parent, RECT area);
 void positionScreenshotTools(const RECT *area);
+void hideScreenshotOptions(void);
 void closeScreenshotTools(void);
 void enableScreenshotUndo(BOOL enabled);
 

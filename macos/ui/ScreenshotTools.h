@@ -22,5 +22,6 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
 - (void)enableUndo:(BOOL)enabled;
 - (void)showForArea:(NSRect)area;
 - (void)positionForArea:(NSRect)area;
+- (void)hideOptions;
 - (void)hide;
 @end

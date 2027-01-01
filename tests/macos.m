@@ -194,7 +194,6 @@ TCEditor *testEditor(BOOL copy) {
     [editor drag:NSMakePoint(28, 64) shift:NO finished:NO];
     CHECK([editor escape] && editor.tool == TCArrow);
     [editor drag:NSMakePoint(28, 64) shift:NO finished:YES];
-    CHECK([editor escape] && editor.tool == TCNone);
     CHECK(![editor escape] && green(editor.image, 18, 39) < 200);
     [editor undo];
     CHECK(green(editor.image, 18, 39) == 255);

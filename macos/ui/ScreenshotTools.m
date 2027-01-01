@@ -78,23 +78,28 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
     [self showOptions];
 }
 
+// Drop the options panel while retaining the active tool and its style.
+- (void)hideOptions {
+    [self.options orderOut:nil];
+    self.options = nil;
+}
+
 // Build only the controls relevant to the selected tool.
 - (void)showOptions {
     if (!self.bar)
         return;
     [self.delegate toolOptionsChanged];
-    [self.options orderOut:nil];
-    self.options = nil;
+    [self hideOptions];
     if (!self.tool)
         return;
-    NSArray *colors = @[NSColor.systemRedColor, NSColor.systemYellowColor, NSColor.systemBlueColor,
-                        NSColor.whiteColor, NSColor.blackColor];
     NSInteger count = self.tool == TCMosaic ? 6 : 8;
     self.options = TCBar(NSMakeSize(10 + 32 * count, TOOLBAR_HEIGHT), YES);
     self.options.level = self.bar.level;
     self.bar.otherRow = self.options;
     self.options.otherRow = self.bar;
     NSStackView *row = (NSStackView *)self.options.contentView;
+    NSArray *colors = @[NSColor.systemRedColor, NSColor.systemYellowColor, NSColor.systemBlueColor,
+                        NSColor.whiteColor, NSColor.blackColor];
     BOOL stroke = self.tool == TCRectangle || self.tool == TCEllipse || self.tool == TCArrow;
     CGFloat value = self.tool == TCMosaic ? self.brush : stroke ? self.line : self.font;
     for (NSInteger i = 0; i < 3; ++i) {
@@ -137,7 +142,8 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
 - (void)setTextColor:(NSColor *)color size:(CGFloat)size {
     self.color = color;
     self.font = size;
-    [self showOptions];
+    if (self.options)
+        [self showOptions];
 }
 
 // Keep the button highlight, options and cursor in sync for both clicks and Escape.
@@ -151,7 +157,12 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
 }
 
 // Route button commands through the same editing session as keyboard input.
-- (void)press:(NSButton *)button { [self.delegate pressTool:button.tag]; }
+- (void)press:(NSButton *)button {
+    if (button.tag == self.tool && !self.options)
+        [self showOptions];
+    else
+        [self.delegate pressTool:button.tag];
+}
 
 // Dim the button until a live field or committed mark can be undone.
 - (void)enableUndo:(BOOL)enabled { _undo.enabled = enabled; }

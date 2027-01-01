@@ -23,7 +23,7 @@ typedef struct {
 static Row mainRow, options;
 static HMONITOR toolDisplay;
 static int dpi, active, brush, grain, line, fontSize, color;
-static BOOL canUndo, above;
+static BOOL canUndo, above, optionsHidden;
 static POINT grip, gripStart;
 static const int fontSizes[] = {16, 24, 36};
 static const COLORREF palette[] = {
@@ -264,13 +264,22 @@ static ToolbarRect displayWork(HMONITOR display) {
     return work;
 }
 
+// Keep drawing with the current style without reopening the row on a move or resize.
+void hideScreenshotOptions(void) {
+    if (optionsHidden || !active)
+        return;
+    optionsHidden = TRUE;
+    SendMessageW(options.tips, TTM_POP, 0, 0);
+    ShowWindow(options.hwnd, SW_HIDE);
+}
+
 // Track which side has room even when the options are hidden during a drag.
 static void placeOptions(ToolbarRect work) {
     RECT r;
     GetWindowRect(mainRow.hwnd, &r);
     int w = px(options.width), h = px(TOOLBAR_HEIGHT);
     ToolbarPoint origin = toolbarOptionsOrigin(work, toolbarRect(r), w, h, px(TOOLBAR_GAP), &above);
-    if (!active) {
+    if (!active || optionsHidden) {
         ShowWindow(options.hwnd, SW_HIDE);
         return;
     }
@@ -291,8 +300,9 @@ static void chooseButton(int id) {
         SendMessageW(parent, WM_COMMAND, id == UNDO ? SHOT_UNDO : id == COPY_SHOT ? SHOT_COPY : SHOT_CANCEL, 0);
         return;
     }
-    if (id >= MOSAIC && id <= LETTER) {
-        active = active == id ? 0 : id;
+    if (!id || (id >= MOSAIC && id <= LETTER)) {
+        active = active == id && !optionsHidden ? 0 : id;
+        optionsHidden = FALSE;
         if (active)
             layoutRow(&options);
         placeOptions(displayWork(toolDisplay));
@@ -309,11 +319,11 @@ static void chooseButton(int id) {
     SendMessageW(parent, WM_COMMAND, SHOT_TOOL_CHANGED, 0);
 }
 
-// Escape is equivalent to clicking the highlighted tool again.
+// Leave text entry without reopening a collapsed row.
 BOOL deselectScreenshotTool(void) {
     if (!active)
         return FALSE;
-    chooseButton(active);
+    chooseButton(0);
     SetCursor(LoadCursorW(NULL, IDC_ARROW));
     return TRUE;
 }
@@ -440,7 +450,7 @@ BOOL showScreenshotTools(HWND parent, RECT area) {
     }
     dpi = active = color = 0;
     brush = grain = line = fontSize = 1;
-    canUndo = FALSE;
+    canUndo = optionsHidden = FALSE;
     positionScreenshotTools(&area);
     return TRUE;
 }

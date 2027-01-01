@@ -402,7 +402,10 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
 }
 
 // Follow typing, paste and native text undo.
-- (void)controlTextDidChange:(NSNotification *)notification { [self fitText]; }
+- (void)controlTextDidChange:(NSNotification *)notification {
+    [_tools hideOptions];
+    [self fitText];
+}
 
 // Start an annotation at a point inside the selection, local to the output image.
 - (void)mouseDown:(NSPoint)point view:(NSView *)view {
@@ -418,6 +421,7 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
     [self finishText];
     if (!self.image || !NSPointInRect(point, self.area) || !self.tool)
         return;
+    [_tools hideOptions];
     if (self.tool == TCText) {
         TCMark *mark = [self textAt:point];
         if (mark) {
@@ -562,7 +566,7 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
         _textDrag = TCTextStill;
         self.start = _textDragStart;
         [self placeText:self.field.frame.size];
-    } else if (self.tool) {
+    } else if (self.field) {
         [self selectTool:TCNone];
     } else {
         return NO;

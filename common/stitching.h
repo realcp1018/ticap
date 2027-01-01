@@ -13,6 +13,9 @@ typedef struct {
 // Width and height describe the live BGRA frame. Columns and rows describe the whole image.
 typedef struct {
     int width, height, columns, rows, direction, count, skip;
+    int wheelDirection, rollbackDirection;
+    // Preview guidance can change without changing the locked stitching direction.
+    int recovering, recoveryDirection;
     ScrollStrip strips[SCROLL_MAX_STRIPS];
     uint32_t *last;
     uint32_t samples[48 * 48];

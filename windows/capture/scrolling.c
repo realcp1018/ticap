@@ -9,10 +9,11 @@
 #include <stdlib.h>
 #include <windowsx.h>
 
-enum { PREVIEW_WIDTH = 152 };
 static struct {
     ScrollImage image;
-    HWND target;
+    HWND overlay, target, info, shade;
+    HHOOK wheelHook;
+    HWINEVENTHOOK focusHook;
     RECT area, screen, work, targetRect, bar, card;
     POINT center;
     HDC dc;
@@ -20,7 +21,7 @@ static struct {
     uint32_t *pixels;
     const WCHAR *status;
     int dpi, previewWidth, previewHeight;
-    BOOL excluded;
+    BOOL excluded, escapeRegistered, enterRegistered, active, warning;
 } scroll;
 
 // Scale controls independently of the physical pixels in the captured image.
@@ -28,10 +29,82 @@ static int px(int value) {
     return MulDiv(value, scroll.dpi, 96);
 }
 
+// Consume outside clicks without activating the shade or moving keyboard focus.
+static LRESULT CALLBACK shadeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_MOUSEACTIVATE)
+        return MA_NOACTIVATEANDEAT;
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// Paint behind the frozen desktop before layout opens the live selection.
+static BOOL showShade(HWND hwnd) {
+    if (!IsWindowVisible(hwnd))
+        return TRUE;
+    if (!SetWindowPos(scroll.shade, hwnd, 0, 0, 0, 0,
+                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW))
+        return FALSE;
+    UpdateWindow(scroll.shade);
+    return TRUE;
+}
+
+// Block clicks outside the live selection, below the border, preview and tools.
+static BOOL createShade(HWND hwnd) {
+    WNDCLASSW wc = {.lpfnWndProc = shadeProc, .hInstance = GetModuleHandleW(NULL),
+                    .hCursor = LoadCursorW(NULL, IDC_ARROW), .hbrBackground = GetStockObject(BLACK_BRUSH),
+                    .lpszClassName = L"TiCapScrollShade"};
+    RegisterClassW(&wc);
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    int w = r.right - r.left, h = r.bottom - r.top;
+    scroll.shade = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+        wc.lpszClassName, NULL, WS_POPUP, r.left, r.top, w, h, NULL, NULL, wc.hInstance, NULL);
+    if (!scroll.shade || !SetLayeredWindowAttributes(scroll.shade, 0, 128, LWA_ALPHA))
+        return FALSE;
+    HRGN region = CreateRectRgn(0, 0, w, h);
+    HRGN hole = CreateRectRgnIndirect(&scroll.area);
+    BOOL ok = region && hole && CombineRgn(region, region, hole, RGN_DIFF) != ERROR &&
+              SetWindowRgn(scroll.shade, region, FALSE);
+    if (!ok && region) DeleteObject(region);
+    if (hole) DeleteObject(hole);
+    return ok && showShade(hwnd);
+}
+
+// Release Enter immediately, but keep the current shade until Windows reports a foreground window.
+static BOOL syncScrollFocus(HWND hwnd) {
+    HWND foreground = GetForegroundWindow();
+    BOOL active = foreground && (foreground == hwnd || foreground == scroll.target || foreground == scroll.shade);
+    if (active != scroll.active) {
+        scroll.active = active;
+        if (active)
+            scroll.enterRegistered = RegisterHotKey(hwnd, SHOT_COPY, MOD_NOREPEAT, VK_RETURN);
+        else if (scroll.enterRegistered) {
+            UnregisterHotKey(hwnd, SHOT_COPY);
+            scroll.enterRegistered = FALSE;
+        }
+    }
+    if (!foreground)
+        return FALSE;
+    if (active != IsWindowVisible(scroll.shade)) {
+        if (active)
+            showShade(hwnd);
+        else
+            ShowWindow(scroll.shade, SW_HIDE);
+    }
+    return TRUE;
+}
+
+// Follow foreground changes even when sampling has stopped at the image size limit.
+static void CALLBACK scrollForegroundChanged(HWINEVENTHOOK hook, DWORD event, HWND window,
+                                             LONG object, LONG child, DWORD thread, DWORD time) {
+    (void)event; (void)window; (void)object; (void)child; (void)thread; (void)time;
+    if (hook == scroll.focusHook)
+        syncScrollFocus(scroll.overlay);
+}
+
 // Leave the desktop visible through the selection and keep the preview clear of the controls.
 static BOOL layout(HWND hwnd) {
     RECT r = scroll.area, work = scroll.work;
-    int gap = px(10), pad = px(6), label = px(42);
+    int gap = px(10), pad = px(PREVIEW_PAD), footer = px(PREVIEW_GAP) + px(PREVIEW_INFO_HEIGHT);
     int width = px(PREVIEW_WIDTH) + 2 * pad;
     int x = r.right + gap;
     if (x + width > work.right)
@@ -43,19 +116,19 @@ static BOOL layout(HWND hwnd) {
         else
             top = scroll.bar.bottom + gap;
     }
-    int maxHeight = min(px(560), bottom - top - pad - label);
+    int maxHeight = min(px(560), bottom - top - 2 * pad - footer);
     if (maxHeight < px(36))
         return FALSE;
     int columns = max(scroll.image.columns, scroll.image.width), rows = max(scroll.image.rows, scroll.image.height);
     double scale = min(1.0, min((double)px(PREVIEW_WIDTH) / columns, (double)maxHeight / rows));
     scroll.previewWidth = max(1, (int)(columns * scale));
     scroll.previewHeight = max(1, (int)(rows * scale));
-    int height = scroll.previewHeight + pad + label;
-    int y = max(top, min(r.top, bottom - height));
-    SetRect(&scroll.card, x, y, x + width, y + height);
-    RECT overlap;
-    if (!scroll.excluded && IntersectRect(&overlap, &scroll.card, &r))
+    int height = scroll.previewHeight + 2 * pad;
+    int y = max(top, min(r.top, bottom - height - footer));
+    RECT preview = {x, y, x + width, y + height + footer}, overlap;
+    if (!scroll.excluded && IntersectRect(&overlap, &preview, &r))
         return FALSE;
+    SetRect(&scroll.card, x, y, x + width, y + height);
 
     HRGN region = CreateRectRgn(r.left - 2, r.top - 2, r.right + 2, r.bottom + 2);
     HRGN hole = CreateRectRgnIndirect(&r);
@@ -75,9 +148,9 @@ static HBITMAP surface(int w, int h, uint32_t **data) {
     return CreateDIBSection(NULL, &info, DIB_RGB_COLORS, (void **)data, NULL, 0);
 }
 
-// Paint the growing image with a mint outline around its most recent viewport.
-static void drawCard(HDC dc, int width, int height) {
-    int w = scroll.previewWidth, h = scroll.previewHeight, left = (width - w) / 2, top = px(6);
+// Keep the outline on the last accepted viewport while looking for overlap.
+static void drawCard(HDC dc, int width) {
+    int w = scroll.previewWidth, h = scroll.previewHeight, left = (width - w) / 2, top = px(PREVIEW_PAD);
     uint32_t *data;
     HBITMAP thumb = surface(w, h, &data);
     if (thumb) {
@@ -90,20 +163,36 @@ static void drawCard(HDC dc, int width, int height) {
     int vh = min(h, max(2, MulDiv(h, scroll.image.height, scroll.image.rows)));
     int x = scroll.image.direction == SCROLL_RIGHT ? left + w - vw : left;
     int y = scroll.image.direction == SCROLL_DOWN ? top + h - vh : top;
-    RECT view = {x, y, x + vw, y + vh};
-    SetDCBrushColor(dc, barColor(BAR_MINT));
-    FrameRect(dc, &view, GetStockObject(DC_BRUSH));
+    if (scroll.image.recovering) {
+        HPEN pen = CreatePen(PS_DOT, 1, barColor(BAR_RED));
+        HGDIOBJ oldPen = SelectObject(dc, pen);
+        HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Rectangle(dc, x, y, x + vw, y + vh);
+        SelectObject(dc, oldPen);
+        SelectObject(dc, oldBrush);
+        DeleteObject(pen);
+    } else {
+        RECT view = {x, y, x + vw, y + vh};
+        SetDCBrushColor(dc, barColor(BAR_MINT));
+        FrameRect(dc, &view, GetStockObject(DC_BRUSH));
+    }
+}
+
+// Draw the dimensions and guidance on a separate borderless panel below the image.
+static void drawInfo(HDC dc, int width, int height) {
+    SetDCBrushColor(dc, barColor(BAR_NAVY));
+    Rectangle(dc, 0, 0, width + 1, height + 1);
     WCHAR size[40];
     swprintf_s(size, ARRAYSIZE(size), L"%d × %d", scroll.image.columns, scroll.image.rows);
-    RECT label = {0, top + h + px(2), width, top + h + px(20)};
-    SetTextColor(dc, barColor(BAR_TEXT));
+    RECT label = {0, px(3), width, px(21)};
+    SetTextColor(dc, barColor(BAR_MUTED));
     DrawTextW(dc, size, -1, &label, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     RECT status = {px(4), label.bottom, width - px(4), height - px(3)};
-    SetTextColor(dc, barColor(BAR_MINT));
+    SetTextColor(dc, barColor(scroll.warning ? BAR_RED : BAR_MINT));
     DrawTextW(dc, scroll.status, -1, &status, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
-// Keep the outline outside the capture and double-buffer only the small thumbnail.
+// Paint the selection edge and move both parts of the preview together.
 static void paint(HWND hwnd) {
     PAINTSTRUCT ps;
     HDC target = BeginPaint(hwnd, &ps);
@@ -127,9 +216,19 @@ static void paint(HWND hwnd) {
         SetDCBrushColor(dc, barColor(BAR_NAVY));
         Rectangle(dc, 0, 0, w + 1, h + 1);
         SetBkMode(dc, TRANSPARENT);
-        drawCard(dc, w, h);
+        drawCard(dc, w);
         compositeBar(dc, NULL, target, r, px(8), px(1), 255);
+        int infoHeight = px(PREVIEW_INFO_HEIGHT);
+        HBITMAP info = CreateCompatibleBitmap(target, w, infoHeight);
+        SelectObject(dc, info);
+        drawInfo(dc, w, infoHeight);
+        compositeBar(dc, scroll.info, NULL, (RECT){0, 0, w, infoHeight}, px(8), 0, 230);
+        POINT origin = {r.left, r.bottom + px(PREVIEW_GAP)};
+        ClientToScreen(hwnd, &origin);
+        SetWindowPos(scroll.info, NULL, origin.x, origin.y, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         DeleteDC(dc);
+        DeleteObject(info);
         DeleteObject(bitmap);
         DeleteObject(font);
     }
@@ -148,8 +247,33 @@ static BOOL captureFrame(void) {
     return ok;
 }
 
+// Remember the latest wheel motion over the selection until the first match or rollback.
+static HWND wheelTarget(POINT point, UINT msg, WPARAM wp) {
+    if (!PtInRect(&scroll.screen, point))
+        return NULL;
+    HWND target = WindowFromPoint(point);
+    if (GetAncestor(target, GA_ROOT) != scroll.target)
+        return NULL;
+    int delta = GET_WHEEL_DELTA_WPARAM(wp);
+    if (delta && !scroll.image.direction && !scroll.image.rollbackDirection) {
+        scroll.image.wheelDirection = msg == WM_MOUSEWHEEL ? (delta < 0 ? SCROLL_DOWN : SCROLL_UP)
+                                                           : (delta < 0 ? SCROLL_LEFT : SCROLL_RIGHT);
+    }
+    return target;
+}
+
+// Observe wheel events delivered directly to the underlying window without consuming them.
+static LRESULT CALLBACK observeWheel(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && (wp == WM_MOUSEWHEEL || wp == WM_MOUSEHWHEEL)) {
+        const MSLLHOOKSTRUCT *event = (const MSLLHOOKSTRUCT *)lp;
+        wheelTarget(event->pt, (UINT)wp, event->mouseData);
+    }
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
 // Open the selection over the target window and capture the unscrolled viewport first.
 const WCHAR *beginScrolling(HWND hwnd, RECT area) {
+    scroll.overlay = hwnd;
     scroll.area = scroll.screen = area;
     MapWindowPoints(hwnd, NULL, (POINT *)&scroll.screen, 2);
     scroll.center = (POINT){(scroll.screen.left + scroll.screen.right) / 2,
@@ -169,7 +293,16 @@ const WCHAR *beginScrolling(HWND hwnd, RECT area) {
     scroll.status = UI(SCROLL_IN_SELECTION);
     scroll.dc = CreateCompatibleDC(NULL);
     scroll.bitmap = surface(w, h, &scroll.pixels);
-    scroll.excluded = excludeFromCapture(hwnd);
+    LONG style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+    scroll.info = CreateWindowExW(style, L"STATIC", NULL, WS_POPUP, 0, 0, 1, 1,
+                                  hwnd, NULL, GetModuleHandleW(NULL), NULL);
+    if (!scroll.info)
+        return UI(WIN_SCROLL_CAPTURE_FAILED);
+    scroll.excluded = excludeFromCapture(hwnd) && excludeFromCapture(scroll.info);
+    if (!SetWindowLongW(scroll.info, GWL_EXSTYLE, style | WS_EX_LAYERED))
+        return UI(WIN_SCROLL_CAPTURE_FAILED);
+    if (!createShade(hwnd))
+        return UI(WIN_SCROLL_CAPTURE_FAILED);
     if (!scroll.dpi || !layout(hwnd))
         return UI(WIN_LEAVE_PREVIEW_SPACE);
     DwmFlush();
@@ -185,23 +318,29 @@ const WCHAR *beginScrolling(HWND hwnd, RECT area) {
     scrollStable(&scroll.image, scroll.pixels);
     if (!SetTimer(hwnd, 1, 55, NULL))
         return UI(WIN_SCROLL_CAPTURE_FAILED);
+    scroll.escapeRegistered = RegisterHotKey(hwnd, SHOT_CANCEL, MOD_NOREPEAT, VK_ESCAPE);
+    scroll.focusHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL,
+                                       scrollForegroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
+    syncScrollFocus(hwnd);
+    scroll.wheelHook = SetWindowsHookExW(WH_MOUSE_LL, observeWheel, GetModuleHandleW(NULL), 0);
     return NULL;
 }
 
 // Ignore other windows while the user switches focus or moves the target.
-static BOOL targetReady(HWND hwnd) {
+static BOOL targetReady(void) {
     RECT r;
-    HWND foreground = GetForegroundWindow();
-    return (foreground == hwnd || foreground == scroll.target) &&
+    return scroll.active &&
            GetAncestor(WindowFromPoint(scroll.center), GA_ROOT) == scroll.target &&
            GetWindowRect(scroll.target, &r) && EqualRect(&r, &scroll.targetRect);
 }
 
 // Sample moving content without waiting for the user to finish a gesture.
 static void sampleManual(HWND hwnd) {
+    if (!syncScrollFocus(hwnd))
+        return;
     const WCHAR *status = scroll.status;
-    BOOL updated = FALSE;
-    if (!targetReady(hwnd)) {
+    BOOL updated = FALSE, warning = TRUE;
+    if (!targetReady()) {
         status = UI(RETURN_TO_WINDOW);
         scroll.image.sampled = 0;
     } else if (!captureFrame()) {
@@ -209,15 +348,20 @@ static void sampleManual(HWND hwnd) {
         scroll.image.sampled = 0;
     } else if (!scrollStable(&scroll.image, scroll.pixels)) {
         int result = scrollAppend(&scroll.image, scroll.pixels);
+        if (scroll.wheelHook && (scroll.image.direction || scroll.image.rollbackDirection)) {
+            UnhookWindowsHookEx(scroll.wheelHook);
+            scroll.wheelHook = NULL;
+        }
         if (result == SCROLL_ADDED || result == SCROLL_STILL) {
             const WCHAR *hints[] = {UI(SCROLL_IN_SELECTION), UI(SCROLL_DOWN),
                 UI(SCROLL_UP), UI(SCROLL_RIGHT), UI(SCROLL_LEFT)};
-            status = hints[scroll.image.direction];
             updated = result == SCROLL_ADDED;
-            if (updated && !layout(hwnd))
-                status = UI(WIN_NO_PREVIEW_SPACE);
+            warning = updated && !layout(hwnd);
+            status = warning ? UI(WIN_NO_PREVIEW_SPACE) : hints[scroll.image.direction];
         } else if (result == SCROLL_UNCLEAR) {
-            status = UI(SCROLL_BACK);
+            const WCHAR *hints[] = {UI(SCROLL_RECOVER), UI(SCROLL_RECOVER_DOWN),
+                UI(SCROLL_RECOVER_UP), UI(SCROLL_RECOVER_RIGHT), UI(SCROLL_RECOVER_LEFT)};
+            status = hints[scroll.image.recoveryDirection];
         } else {
             KillTimer(hwnd, 1);
             status = result == SCROLL_LIMIT ? UI(SCROLL_SIZE_LIMIT) : UI(OUT_OF_MEMORY);
@@ -225,6 +369,7 @@ static void sampleManual(HWND hwnd) {
     }
     if (updated || status != scroll.status) {
         scroll.status = status;
+        scroll.warning = warning;
         InvalidateRect(hwnd, &scroll.card, FALSE);
     }
 }
@@ -243,16 +388,19 @@ int scrollingMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEHWHEEL: {
         // Some Windows configurations route the user's wheel to the focused overlay.
         POINT point = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        HWND target = WindowFromPoint(point);
-        if (PtInRect(&scroll.screen, point) && GetAncestor(target, GA_ROOT) == scroll.target)
+        HWND target = wheelTarget(point, msg, wp);
+        if (target)
             PostMessageW(target, msg, wp, lp);
         break;
     }
     case WM_SETCURSOR:
         SetCursor(LoadCursorW(NULL, IDC_ARROW));
         break;
+    case WM_HOTKEY:
     case WM_KEYDOWN:
     case WM_COMMAND:
+        if (msg == WM_HOTKEY && wp == SHOT_COPY && (!syncScrollFocus(hwnd) || !scroll.enterRegistered))
+            break;
         if (msg == WM_KEYDOWN) {
             if ((HIWORD(lp) & KF_REPEAT) || (wp != VK_RETURN && wp != VK_ESCAPE))
                 break;
@@ -278,6 +426,12 @@ int scrollingMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 // CF_BITMAP needs a device-dependent bitmap that other processes can read.
 HBITMAP endScrolling(HWND hwnd, BOOL copy) {
     KillTimer(hwnd, 1);
+    if (scroll.focusHook) UnhookWinEvent(scroll.focusHook);
+    if (scroll.enterRegistered) UnregisterHotKey(hwnd, SHOT_COPY);
+    if (scroll.escapeRegistered) UnregisterHotKey(hwnd, SHOT_CANCEL);
+    if (scroll.wheelHook) UnhookWindowsHookEx(scroll.wheelHook);
+    if (scroll.shade) DestroyWindow(scroll.shade);
+    if (scroll.info) DestroyWindow(scroll.info);
     if (scroll.dc) DeleteDC(scroll.dc);
     if (scroll.bitmap) DeleteObject(scroll.bitmap);
     int w = scroll.image.columns, h = scroll.image.rows;

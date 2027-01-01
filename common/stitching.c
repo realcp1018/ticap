@@ -110,6 +110,8 @@ static int findOverlap(const ScrollImage *image, const uint32_t *frame, int dire
     if (best < 780 || best - second < 90 ||
         overlapScore(&scan, first + 1, end, shift, w / 400 + 1, 1) < 780)
         return -1;
+    if (!cut)
+        return shift;
     *cut = (first + end + shift) / 2;
     if (*cut < image->skip)
         *cut = image->skip;
@@ -129,24 +131,42 @@ int scrollAppend(ScrollImage *image, const uint32_t *frame) {
         image->columns = w;
         image->rows = h;
     } else {
+        static const int opposite[] = {SCROLL_UNSET, SCROLL_UP, SCROLL_DOWN, SCROLL_LEFT, SCROLL_RIGHT};
         int cut = 0, shift = 0, direction = image->direction;
         if (direction) {
             shift = findOverlap(image, frame, direction, &cut);
+            // A match behind the last viewport changes the advice, never the stitched image.
+            if (shift < 0 && findOverlap(image, frame, opposite[direction], NULL) > 0)
+                image->recoveryDirection = direction;
         } else {
             for (int d = SCROLL_DOWN; d <= SCROLL_LEFT; ++d) {
                 int seam, match = findOverlap(image, frame, d, &seam);
                 if (match > 0) {
-                    if (shift > 0)
-                        return SCROLL_UNCLEAR;
+                    if (shift > 0 || d == image->rollbackDirection) {
+                        if (d == image->rollbackDirection)
+                            image->recoveryDirection = opposite[d];
+                        shift = -1;
+                        break;
+                    }
                     direction = d;
                     shift = match;
                     cut = seam;
                 } else if (!shift && match < 0)
                     shift = -1;
             }
+            // Only a failed first match needs a wheel hint. Pixels still decide the direction.
+            if (shift < 0 && !image->rollbackDirection)
+                image->rollbackDirection = opposite[image->wheelDirection];
         }
-        if (shift <= 0)
-            return shift ? SCROLL_UNCLEAR : SCROLL_STILL;
+        image->recovering = shift < 0;
+        if (image->recovering) {
+            if (!image->recoveryDirection)
+                image->recoveryDirection = image->direction ? opposite[image->direction] : image->rollbackDirection;
+            return SCROLL_UNCLEAR;
+        }
+        image->recoveryDirection = SCROLL_UNSET;
+        if (!shift)
+            return SCROLL_STILL;
         int horizontal = direction == SCROLL_LEFT || direction == SCROLL_RIGHT;
         int reverse = direction == SCROLL_LEFT || direction == SCROLL_UP;
         int extent = (horizontal ? image->columns : image->rows) + shift;

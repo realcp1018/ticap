@@ -86,7 +86,7 @@ static void layoutRow(Row *row) {
         addButton(row, UNDO, 36, UI(WIN_UNDO));
         row->width += 8;
         addButton(row, CANCEL_SHOT, 36, UI(CANCEL_SCREENSHOT));
-        addButton(row, COPY_SHOT, 36, scrolling ? UI(WIN_FINISH_SCROLL) : UI(WIN_COPY_SCREENSHOT));
+        addButton(row, COPY_SHOT, 36, UI(WIN_COPY_SCREENSHOT));
     } else {
         WCHAR *brushes[] = {UI(WIN_SMALL_BRUSH), UI(WIN_MEDIUM_BRUSH), UI(WIN_LARGE_BRUSH)};
         WCHAR *lines[] = {UI(WIN_THIN_LINE), UI(WIN_MEDIUM_LINE), UI(WIN_THICK_LINE)};
@@ -481,7 +481,7 @@ int lockScrollingTools(RECT area, RECT *bounds) {
     scrolling = TRUE;
     active = SCROLL_SHOT;
     optionsHidden = TRUE;
-    layoutRow(&mainRow);
+    mainRow.hover = 0;
     SendMessageW(mainRow.tips, TTM_ACTIVATE, FALSE, 0);
     if (options.tips)
         SendMessageW(options.tips, TTM_POP, 0, 0);

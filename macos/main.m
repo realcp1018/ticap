@@ -229,8 +229,9 @@
 
 // Invalidate the old screen geometry and finalize any recording safely.
 - (void)applicationDidChangeScreenParameters:(NSNotification *)notification {
-    [self.selector cancel];
-    if (!self.recorder) {
+    if (self.selector) {
+        [self.selector cancel];
+    } else if (!self.recorder) {
         [self restore];
     } else if ([self.recorder checkDisplays]) {
         [self stopRecording];

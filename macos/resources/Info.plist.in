@@ -12,11 +12,11 @@
     <key>CFBundleVersion</key><string>@short_version@</string>
     <key>TiCapVersion</key><string>@version@</string>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
+    <key>CFBundleLocalizations</key><array>@localizations@</array>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>LSMultipleInstancesProhibited</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSScreenCaptureUsageDescription</key><string>TiCap needs permission to capture the screens or regions you select.</string>
+    <key>NSScreenCaptureUsageDescription</key><string>@capture_usage@</string>
 </dict>
 </plist>

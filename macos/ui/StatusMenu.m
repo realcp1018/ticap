@@ -8,8 +8,7 @@ void TCUpdateStatusIcon(NSStatusBarButton *button, BOOL recording) {
         accessibilityDescription:@"TiCap"];
     icon.template = YES;
     button.image = icon;
-    button.toolTip = recording
-        ? TCLabel(@"TiCap · 录屏中，单击显示录屏悬浮条", @"TiCap · Recording. Click to show controls.") : @"TiCap";
+    button.toolTip = recording ? UI(RECORDING_TRAY_TIP) : @"TiCap";
 }
 
 // Build labels at menu-open time so shortcut edits and recording state are current.
@@ -19,23 +18,23 @@ NSMenu *TCStatusMenu(id<TCStatusMenuTarget> target, TCHotkeys *hotkeys, BOOL too
     NSMenuItem *version = [menu addItemWithTitle:[@"TiCap " stringByAppendingString:TCVersion()] action:nil keyEquivalent:@""];
     version.enabled = NO;
     [menu addItem:NSMenuItem.separatorItem];
-    NSArray *labels = @[TCLabel(@"截图", @"Screenshot"),
-        recording ? TCLabel(@"停止并保存", @"Stop and save") : TCLabel(@"录屏", @"Record"),
-        toolbarVisible ? TCLabel(@"隐藏浮窗", @"Hide toolbar") : TCLabel(@"显示浮窗", @"Show toolbar"),
-        TCLabel(@"设置…", @"Settings…"), TCLabel(@"退出 TiCap", @"Quit TiCap")];
+    NSArray *labels = @[UI(SCREENSHOT),
+        recording ? UI(MAC_STOP_AND_SAVE) : UI(RECORD),
+        toolbarVisible ? UI(HIDE_TOOLBAR) : UI(SHOW_TOOLBAR),
+        UI(MAC_SETTINGS_MENU), UI(QUIT)];
     for (NSInteger i = TCShot; i <= TCQuit; ++i) {
         if (i == TCSettings || i == TCQuit)
             [menu addItem:NSMenuItem.separatorItem];
         if (i == TCSettings) {
-            NSMenuItem *language = [menu addItemWithTitle:TCLabel(@"语言", @"Language") action:nil keyEquivalent:@""];
+            NSMenuItem *language = [menu addItemWithTitle:UI(LANGUAGE) action:nil keyEquivalent:@""];
             language.enabled = !busy && !recording && !NSApp.keyWindow.sheetParent;
             language.submenu = [[NSMenu alloc] initWithTitle:language.title];
-            for (NSString *code in @[@"zh-Hans", @"en"]) {
-                NSString *name = [code isEqualToString:@"en"] ? @"English" : @"简体中文";
+            for (int index = 0; index < TC_LANGUAGE_COUNT; ++index) {
+                NSString *name = tcStrings[index][TC_TEXT_LANGUAGE_NAME];
                 NSMenuItem *choice = [language.submenu addItemWithTitle:name action:@selector(changeLanguage:) keyEquivalent:@""];
                 choice.target = target;
-                choice.representedObject = code;
-                choice.state = [code isEqualToString:TCLabel(@"zh-Hans", @"en")];
+                choice.tag = index;
+                choice.state = index == tcLanguage;
             }
         }
         NSString *title = labels[i - 1];

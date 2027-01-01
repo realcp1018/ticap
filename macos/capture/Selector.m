@@ -106,10 +106,10 @@ static NSCursor *TCResizeCursor(int edge) {
 // Use a native button so a press on the cross never begins a drag on the canvas.
 - (void)prepareHint {
     BOOL recording = self.selector.recording;
-    NSString *prompt = recording ? TCLabel(@"框选录屏", @"Drag to record") : TCLabel(@"框选截图", @"Drag to select");
-    NSString *current = TCLabel(recording ? @" 当前屏幕录屏" : @" 选中当前屏幕", @" current screen");
-    NSString *all = TCLabel(recording ? @" 所有屏幕录屏" : @" 选中所有屏幕", @" all screens");
-    NSString *cancel = TCLabel(@" 或右键取消", @" or right-click to cancel");
+    NSString *prompt = recording ? UI(DRAG_TO_RECORD) : UI(DRAG_TO_SELECT);
+    NSString *current = recording ? UI(RECORD_CURRENT_SCREEN) : UI(SELECT_CURRENT_SCREEN);
+    NSString *all = recording ? UI(RECORD_ALL_SCREENS) : UI(SELECT_ALL_SCREENS);
+    NSString *cancel = UI(RIGHT_CLICK_CANCEL);
     self.hint = @[prompt, @"Return", current, @"⌥Return", all, @"Esc", cancel];
     CGFloat width = [self layoutHint:NSZeroRect];
     if (width > NSWidth(self.bounds)) {
@@ -121,7 +121,7 @@ static NSCursor *TCResizeCursor(int edge) {
         }
     }
     self.hintBounds = NSMakeRect(round(NSMidX(self.bounds) - width / 2), NSMaxY(self.bounds) - 88, width, TOOLBAR_HEIGHT);
-    NSString *label = recording ? TCLabel(@"取消录屏", @"Cancel recording") : TCLabel(@"取消截图", @"Cancel screenshot");
+    NSString *label = recording ? UI(MAC_CANCEL_RECORDING) : UI(CANCEL_SCREENSHOT);
     NSImage *icon = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:label];
     self.closeButton = [NSButton buttonWithImage:icon target:self action:@selector(cancelSelection:)];
     self.closeButton.bordered = NO;
@@ -209,7 +209,7 @@ static NSCursor *TCResizeCursor(int edge) {
         [TCColor(BAR_MINT) setStroke];
         [bar stroke];
         if (selector.tooSmall) {
-            NSString *hint = TCLabel(@"录屏区域过小，请重新框选", @"Region too small. Drag again.");
+            NSString *hint = UI(REGION_TOO_SMALL);
             NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:14], NSForegroundColorAttributeName:TCColor(BAR_TEXT)};
             NSSize size = [hint sizeWithAttributes:style];
             [hint drawAtPoint:NSMakePoint(round(NSMidX(box) - (HINT_CLOSE_WIDTH + size.width) / 2),
@@ -373,7 +373,7 @@ static NSCursor *TCResizeCursor(int edge) {
 // Exit without touching the clipboard.
 - (void)cancel {
     NSError *error = self.editor && !self.editor.image ?
-        TCError(TCLabel(@"截图处理失败，未复制图片。请重试。", @"Could not render the screenshot. Nothing was copied. Try again.")) : nil;
+        TCError(UI(MAC_RENDER_FAILED)) : nil;
     [self close];
     self.completed(nil, NSZeroRect, error);
 }

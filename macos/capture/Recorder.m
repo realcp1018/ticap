@@ -72,7 +72,7 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
             NSURL *output = self->_writer.outputURL;
             TCDiscardIncompleteRecording(output, YES);
             NSError *failure = [NSFileManager.defaultManager fileExistsAtPath:output.path] ?
-                TCError(TCLabel(@"录屏已取消，但无法删除本次录屏文件。", @"Recording canceled, but the video file could not be deleted.")) : nil;
+                TCError(UI(RECORDING_DELETE_FAILED)) : nil;
             self.finished(nil, failure);
             return;
         }
@@ -127,7 +127,7 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
         CVPixelBufferRef pixels = NULL;
         CVPixelBufferPoolRef pool = _buffers.pixelBufferPool;
         if (!pool || CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &pixels) != kCVReturnSuccess) {
-            [self finish:TCError(TCLabel(@"无法分配视频帧。", @"Could not allocate a video frame."))];
+            [self finish:TCError(UI(MAC_FRAME_ALLOCATION_FAILED))];
             return;
         }
         [_context render:image toCVPixelBuffer:pixels];
@@ -135,7 +135,7 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
         BOOL ok = [_buffers appendPixelBuffer:pixels withPresentationTime:time];
         CVPixelBufferRelease(pixels);
         if (!ok) {
-            [self finish:_writer.error ?: TCError(TCLabel(@"录屏编码失败。", @"Video encoding failed."))];
+            [self finish:_writer.error ?: TCError(UI(MAC_ENCODING_FAILED))];
             return;
         }
         if (!_hasFrames) {
@@ -256,12 +256,12 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
     dispatch_async(_queue, ^{
         NSError *error = nil;
         if (self->_size.width == 0 || ![self openFolder:folder error:&error]) {
-            [self finish:error ?: self->_writer.error ?: TCError(TCLabel(@"无法创建视频。", @"Could not create the movie."))];
+            [self finish:error ?: self->_writer.error ?: TCError(UI(MAC_MOVIE_CREATION_FAILED))];
             return;
         }
         for (TCDisplay *display in displays) {
             if (![self addDisplay:display area:area error:&error]) {
-                [self finish:error ?: TCError(TCLabel(@"无法初始化录屏。", @"Could not initialize capture."))];
+                [self finish:error ?: TCError(UI(MAC_CAPTURE_INIT_FAILED))];
                 return;
             }
         }
@@ -279,7 +279,7 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), self->_queue, ^{
             TCRecorder *recorder = weakSelf;
             if (recorder && !recorder->_hasFrames)
-                [recorder finish:TCError(TCLabel(@"未收到录屏画面。", @"No video frames arrived."))];
+                [recorder finish:TCError(UI(MAC_NO_FRAMES))];
         });
     });
 }

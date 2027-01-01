@@ -52,9 +52,7 @@ static HICON trayIcon(BOOL active) {
 
 // Keep the tray description in sync with the UI language and recording state.
 static void setTrayTip(BOOL active) {
-    lstrcpyW(tray.szTip, active
-        ? UI("TiCap · 录屏中，单击显示录屏悬浮条", "TiCap · Recording. Click to show controls.")
-        : TICAP_DESCRIPTION);
+    lstrcpynW(tray.szTip, active ? UI(RECORDING_TRAY_TIP) : UI(WIN_DESCRIPTION), ARRAYSIZE(tray.szTip));
 }
 
 // Keep the tray icon and tooltip in sync with recording state.
@@ -100,8 +98,8 @@ void refreshTrayTip(BOOL active) {
 void notifyCopyFailure(const WCHAR *path, BOOL displayChanged) {
     tray.uFlags |= NIF_INFO;
     tray.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
-    lstrcpyW(tray.szInfoTitle, displayChanged ? UI("显示器变化，录屏已保存但复制失败", "Display changed. Recording saved. Copy failed.")
-                                            : UI("录屏已保存，但复制失败", "Recording saved. Copy failed."));
+    lstrcpynW(tray.szInfoTitle, displayChanged ? UI(DISPLAY_CHANGED_COPY_FAILED) : UI(RECORDING_COPY_FAILED),
+              ARRAYSIZE(tray.szInfoTitle));
     lstrcpynW(tray.szInfo, path, ARRAYSIZE(tray.szInfo));
     Shell_NotifyIconW(NIM_MODIFY, &tray);
     tray.uFlags &= ~NIF_INFO;
@@ -117,21 +115,21 @@ void showMenu(HWND hwnd, BOOL fromTray, BOOL active) {
         AppendMenuW(popup, MF_STRING | MF_GRAYED, 0, L"TiCap " TICAP_VERSION);
         AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
     }
-    AppendMenuW(popup, MF_STRING | disabled, TOGGLE, IsWindowVisible(hwnd) ? UI("隐藏浮窗", "Hide toolbar") : UI("显示浮窗", "Show toolbar"));
+    AppendMenuW(popup, MF_STRING | disabled, TOGGLE, IsWindowVisible(hwnd) ? UI(HIDE_TOOLBAR) : UI(SHOW_TOOLBAR));
     if (!fromTray)
-        AppendMenuW(popup, MF_STRING | disabled, RESET_POSITION, UI("恢复默认位置", "Restore default position"));
+        AppendMenuW(popup, MF_STRING | disabled, RESET_POSITION, UI(RESET_POSITION));
     else {
         HMENU language = CreatePopupMenu();
-        AppendMenuW(language, MF_STRING, USE_CHINESE, L"简体中文");
-        AppendMenuW(language, MF_STRING, USE_ENGLISH, L"English");
-        CheckMenuRadioItem(language, USE_CHINESE, USE_ENGLISH, useEnglish ? USE_ENGLISH : USE_CHINESE, MF_BYCOMMAND);
-        if (language && !AppendMenuW(popup, MF_POPUP | disabled, (UINT_PTR)language, UI("语言", "Language")))
+        for (int i = 0; i < TC_LANGUAGE_COUNT; ++i)
+            AppendMenuW(language, MF_STRING, LANGUAGE_FIRST + i, tcStrings[i][TC_TEXT_LANGUAGE_NAME]);
+        CheckMenuRadioItem(language, 0, TC_LANGUAGE_COUNT - 1, tcLanguage, MF_BYPOSITION);
+        if (language && !AppendMenuW(popup, MF_POPUP | disabled, (UINT_PTR)language, UI(LANGUAGE)))
             DestroyMenu(language);
-        AppendMenuW(popup, MF_STRING | disabled, SETTINGS, UI("设置", "Settings"));
+        AppendMenuW(popup, MF_STRING | disabled, SETTINGS, UI(SETTINGS));
         if (active && !recordBarVisible())
-            AppendMenuW(popup, MF_STRING, RECORD, UI("停止并保存录屏", "Stop and save recording"));
+            AppendMenuW(popup, MF_STRING, RECORD, UI(WIN_STOP_AND_SAVE));
         AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(popup, MF_STRING, QUIT, UI("退出 TiCap", "Quit TiCap"));
+        AppendMenuW(popup, MF_STRING, QUIT, UI(QUIT));
     }
     SetForegroundWindow(hwnd);
     TrackPopupMenu(popup, TPM_RIGHTBUTTON, p.x, p.y, 0, hwnd, NULL);

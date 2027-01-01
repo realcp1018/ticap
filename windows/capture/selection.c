@@ -79,9 +79,9 @@ static void finish(int mode, BOOL failed, HBITMAP edited) {
     } else if (restore)
         ShowWindow(owner, SW_SHOWNOACTIVATE);
     if (copy && !failed)
-        showCaptureSuccess(selection, UI("截图已复制到剪贴板", "Screenshot copied to clipboard"), 1500);
+        showCaptureSuccess(selection, UI(SCREENSHOT_COPIED), 1500);
     if (failed)
-        MessageBoxW(owner, recording ? UI("无法打开录屏选区。", "Could not open the recording selector.") : UI("截图或复制失败，请稍后重试。", "Could not capture or copy the screenshot. Try again."), L"TiCap", MB_ICONWARNING);
+        MessageBoxW(owner, recording ? UI(WIN_RECORDING_SELECTOR_FAILED) : UI(WIN_SCREENSHOT_FAILED), L"TiCap", MB_ICONWARNING);
     owner = NULL;
 }
 
@@ -109,13 +109,13 @@ static void selectTo(LPARAM pos) {
 // Center the localized selection hint on the primary display and highlight its keys.
 static void drawSelectionHint(HDC target, int center, int top, int dpi) {
     const WCHAR *parts[] = {
-        recording ? UI("框选录屏", "Drag to record") : UI("框选截图", "Drag to select"),
-        NULL, L"Enter", recording ? UI(" 当前屏幕录屏", " current screen") : UI(" 选中当前屏幕", " current screen"),
-        NULL, L"Alt+Enter", recording ? UI(" 所有屏幕录屏", " all screens") : UI(" 选中所有屏幕", " all screens"),
-        NULL, L"Esc", UI(" 或右键取消", " or right-click to cancel")
+        recording ? UI(DRAG_TO_RECORD) : UI(DRAG_TO_SELECT),
+        NULL, L"Enter", recording ? UI(RECORD_CURRENT_SCREEN) : UI(SELECT_CURRENT_SCREEN),
+        NULL, L"Alt+Enter", recording ? UI(RECORD_ALL_SCREENS) : UI(SELECT_ALL_SCREENS),
+        NULL, L"Esc", UI(RIGHT_CLICK_CANCEL)
     };
     if (tooSmall)
-        parts[0] = UI("录屏区域过小，请重新框选", "Region too small. Drag again");
+        parts[0] = UI(REGION_TOO_SMALL);
     HDC dc = CreateCompatibleDC(target);
     SetMapMode(dc, MM_ANISOTROPIC);
     SetWindowExtEx(dc, 1, 1, NULL);

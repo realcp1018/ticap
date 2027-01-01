@@ -98,7 +98,7 @@ NSInteger TCCleanupDays(void) {
     } else {
         sender.integerValue = retentionDays();
         NSAlert *alert = [NSAlert new];
-        alert.messageText = TCLabel(@"请输入 1 到 365 之间的整数", @"Enter a whole number from 1 to 365.");
+        alert.messageText = UI(INVALID_RETENTION_DAYS);
         [alert beginSheetModalForWindow:_window completionHandler:nil];
     }
 }
@@ -150,7 +150,7 @@ NSInteger TCCleanupDays(void) {
         _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 430, 342)
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
             backing:NSBackingStoreBuffered defer:NO];
-        _window.title = [NSString stringWithFormat:@"TiCap %@ · %@", TCVersion(), TCLabel(@"设置", @"Settings")];
+        _window.title = [NSString stringWithFormat:@"TiCap %@ · %@", TCVersion(), UI(SETTINGS)];
         _window.releasedWhenClosed = NO;
         _window.delegate = self;
         [_window center];
@@ -164,16 +164,16 @@ NSInteger TCCleanupDays(void) {
         _folder.lineBreakMode = NSLineBreakByTruncatingMiddle;
         [_folder.widthAnchor constraintEqualToConstant:380].active = YES;
         [stack addArrangedSubview:_folder];
-        NSButton *choose = [NSButton buttonWithTitle:TCLabel(@"选择录屏目录…", @"Recording folder…")
+        NSButton *choose = [NSButton buttonWithTitle:UI(MAC_RECORDING_FOLDER)
             target:self action:@selector(chooseFolder:)];
-        NSButton *reset = [NSButton buttonWithTitle:TCLabel(@"恢复默认", @"Reset") target:self action:@selector(chooseFolder:)];
+        NSButton *reset = [NSButton buttonWithTitle:UI(RESET) target:self action:@selector(chooseFolder:)];
         reset.tag = 1;
         [stack addArrangedSubview:[NSStackView stackViewWithViews:@[choose, reset]]];
-        NSButton *copy = [NSButton checkboxWithTitle:TCLabel(@"录屏后复制文件到剪贴板", @"Copy recording to clipboard")
+        NSButton *copy = [NSButton checkboxWithTitle:UI(MAC_COPY_RECORDING)
             target:self action:@selector(copyMovies:)];
         copy.state = TCCopyMovies();
         [stack addArrangedSubview:copy];
-        NSButton *cleanup = [NSButton checkboxWithTitle:TCLabel(@"启动时将超过", @"At startup, trash recordings older than")
+        NSButton *cleanup = [NSButton checkboxWithTitle:UI(MAC_RETENTION_PREFIX)
             target:self action:@selector(toggleCleanup:)];
         cleanup.state = [NSUserDefaults.standardUserDefaults boolForKey:@"CleanOnStartup"];
         _days = [NSTextField textFieldWithString:@""];
@@ -185,9 +185,9 @@ NSInteger TCCleanupDays(void) {
         _days.action = @selector(saveRetention:);
         [_days.cell setSendsActionOnEndEditing:YES];
         [_days.widthAnchor constraintEqualToConstant:44].active = YES;
-        NSTextField *suffix = [NSTextField labelWithString:TCLabel(@"天的录屏移至废纸篓", @"days")];
+        NSTextField *suffix = [NSTextField labelWithString:UI(MAC_RETENTION_SUFFIX)];
         [stack addArrangedSubview:[NSStackView stackViewWithViews:@[cleanup, _days, suffix]]];
-        NSButton *login = [NSButton checkboxWithTitle:TCLabel(@"登录时启动", @"Launch at login") target:self action:@selector(login:)];
+        NSButton *login = [NSButton checkboxWithTitle:UI(MAC_LAUNCH_AT_LOGIN) target:self action:@selector(login:)];
         login.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled;
         [stack addArrangedSubview:login];
         _window.contentView = stack;

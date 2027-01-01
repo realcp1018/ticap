@@ -69,7 +69,7 @@ static void drawBinding(HWND field, HDC dc, RECT area, int unit, BOOL hot) {
     if (!key) {
         BOOL focused = GetFocus() == field;
         SetTextColor(dc, focused ? accentColor : RGB(148, 148, 148));
-        DrawTextW(dc, focused ? UI("按下快捷键", "Press keys") : UI("未设置快捷键", "Not set"), -1, &area, format);
+        DrawTextW(dc, focused ? UI(WIN_PRESS_KEYS) : UI(WIN_SHORTCUT_NOT_SET), -1, &area, format);
         return;
     }
     WCHAR label[84];

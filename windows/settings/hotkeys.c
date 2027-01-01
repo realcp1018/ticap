@@ -4,6 +4,7 @@
 #include "language.h"
 #include "resources/resource.h"
 #include "ui/dialog_controls.h"
+#include <strsafe.h>
 
 static const UINT hotkeyActions[KEY_COUNT] = {REGION, RECORD, TOGGLE};
 static const WORD defaultKeys[KEY_COUNT] = {
@@ -23,7 +24,7 @@ BOOL validShortcut(WORD key) {
 // Acquire new combinations first so a rejected change leaves all old bindings intact.
 static BOOL bindKeys(HWND owner, HWND dialog, WORD next[KEY_COUNT]) {
     WCHAR message[512] = L"", label[84];
-    const WCHAR *actions[] = {UI("截图", "Screenshot"), UI("录屏", "Record"), UI("切换浮窗", "Toggle toolbar")};
+    const WCHAR *actions[] = {UI(SCREENSHOT), UI(RECORD), UI(TOGGLE_TOOLBAR)};
     HWND conflict = NULL;
     BOOL added[KEY_COUNT] = {0};
     WORD active[KEY_COUNT] = {0};
@@ -37,8 +38,7 @@ static BOOL bindKeys(HWND owner, HWND dialog, WORD next[KEY_COUNT]) {
             int edit = next[i] == keys[i] ? j : i;
             int other = edit == i ? j : i;
             formatShortcut(next[edit], label);
-            wsprintfW(message, UI("%s 已用于「%s」，请更换", "%s is already used by %s. Try another shortcut."),
-                      label, actions[other]);
+            StringCchPrintfW(message, ARRAYSIZE(message), UI(WIN_SHORTCUT_CONFLICT), label, actions[other]);
             if (dialog != owner)
                 conflict = GetDlgItem(dialog, IDC_KEY_SCREENSHOT + edit);
             goto rollback;
@@ -64,15 +64,15 @@ static BOOL bindKeys(HWND owner, HWND dialog, WORD next[KEY_COUNT]) {
             formatShortcut(key, label);
             if (dialog != owner) {
                 if (error == ERROR_HOTKEY_ALREADY_REGISTERED)
-                    wsprintfW(message, key == defaultKeys[i]
-                        ? UI("默认快捷键 %s 已被其他软件或系统占用", "Default shortcut %s is in use by another app or Windows.")
-                        : UI("%s 已被其他软件或系统占用，请更换", "%s is in use by another app or Windows. Try another shortcut."), label);
+                    StringCchPrintfW(message, ARRAYSIZE(message), key == defaultKeys[i]
+                        ? UI(WIN_DEFAULT_SHORTCUT_TAKEN) : UI(WIN_SHORTCUT_TAKEN), label);
                 else
-                    wsprintfW(message, UI("无法注册 %s，请换一组键", "Could not register %s. Try another shortcut."), label);
+                    StringCchPrintfW(message, ARRAYSIZE(message), UI(WIN_SHORTCUT_REGISTER_FAILED), label);
                 conflict = GetDlgItem(dialog, IDC_KEY_SCREENSHOT + i);
                 goto rollback;
             }
-            wsprintfW(message + lstrlenW(message), L"%s  %s\n", actions[i], label);
+            int used = lstrlenW(message);
+            StringCchPrintfW(message + used, ARRAYSIZE(message) - used, L"%s  %s\n", actions[i], label);
             continue;
         }
         active[i] = key;
@@ -90,9 +90,8 @@ static BOOL bindKeys(HWND owner, HWND dialog, WORD next[KEY_COUNT]) {
     CopyMemory(keys, next, sizeof(keys));
     CopyMemory(registeredKeys, active, sizeof(active));
     if (message[0]) {
-        lstrcatW(message, UI("\n以上快捷键已被占用或不可用，请在托盘菜单的「设置」中更换。",
-                           "\nThese shortcuts are in use or unavailable. Change them in Settings from the tray menu."));
-        MessageBoxW(dialog, message, UI("TiCap · 快捷键冲突", "TiCap · Shortcut conflict"), MB_OK | MB_ICONWARNING);
+        StringCchCatW(message, ARRAYSIZE(message), UI(WIN_SHORTCUTS_UNAVAILABLE));
+        MessageBoxW(dialog, message, UI(WIN_SHORTCUT_CONFLICT_TITLE), MB_OK | MB_ICONWARNING);
     }
     return TRUE;
 
@@ -103,9 +102,9 @@ rollback:
     if (conflict) {
         shortcutWarning(conflict, message);
     } else if (message[0])
-        MessageBoxW(dialog, message, UI("TiCap · 快捷键冲突", "TiCap · Shortcut conflict"), MB_OK | MB_ICONWARNING);
+        MessageBoxW(dialog, message, UI(WIN_SHORTCUT_CONFLICT_TITLE), MB_OK | MB_ICONWARNING);
     else
-        shortcutWarning(GetFocus(), UI("保存失败，已保留原快捷键", "Could not save. Previous shortcut kept."));
+        shortcutWarning(GetFocus(), UI(WIN_SAVE_SHORTCUT_FAILED));
     return FALSE;
 }
 

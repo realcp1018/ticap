@@ -75,9 +75,9 @@ static void layoutTips(HWND hwnd) {
         SendMessageW(tooltip, TTM_SETDELAYTIME, TTDT_INITIAL, 350);
     }
     const struct { int left, right; WCHAR *text; } tools[] = {
-        {0, SHOT_X, TICAP_DESCRIPTION},
-        {SHOT_X, RECORD_X, UI("截图", "Screenshot")},
-        {RECORD_X, WIDTH, UI("录屏", "Record")}
+        {0, SHOT_X, UI(WIN_DESCRIPTION)},
+        {SHOT_X, RECORD_X, UI(SCREENSHOT)},
+        {RECORD_X, WIDTH, UI(RECORD)}
     };
     TOOLINFOW tip = {.cbSize = TTTOOLINFOW_V2_SIZE, .uFlags = TTF_SUBCLASS, .hwnd = hwnd};
     for (int i = 0; i < (int)ARRAYSIZE(tools); ++i) {

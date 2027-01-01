@@ -69,7 +69,7 @@ static void startRecording(HWND hwnd, RECT area, BOOL restore) {
         job.stop = NULL;
         if (restore)
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        MessageBoxW(hwnd, UI("无法启动录屏。", "Could not start recording."), L"TiCap", MB_ICONWARNING);
+        MessageBoxW(hwnd, UI(WIN_RECORDING_START_FAILED), L"TiCap", MB_ICONWARNING);
         return;
     }
     updateTray(TRUE);
@@ -88,10 +88,9 @@ static void recordingDone(HWND hwnd, HRESULT result) {
     updateTray(FALSE);
     if (discard) {
         if (job.fileCreated && !DeleteFileW(job.path) && GetLastError() != ERROR_FILE_NOT_FOUND)
-            MessageBoxW(hwnd, UI("录屏已取消，但无法删除本次录屏文件。", "Recording canceled, but the video file could not be deleted."),
-                        L"TiCap", MB_ICONWARNING);
+            MessageBoxW(hwnd, UI(RECORDING_DELETE_FAILED), L"TiCap", MB_ICONWARNING);
         else
-            showCaptureSuccess(job.area, UI("已取消录屏", "Recording canceled"), 1500);
+            showCaptureSuccess(job.area, UI(RECORDING_CANCELED), 1500);
     } else
         showRecordingResult(hwnd, job.area, job.path, result, displayChanged, copyVideoEnabled());
     if (quitAfterRecording)

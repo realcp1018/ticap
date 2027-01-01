@@ -23,6 +23,13 @@
 
 // Set up a menu bar app without a Dock icon or a background polling loop.
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    NSString *language = [NSUserDefaults.standardUserDefaults stringForKey:@"Language"]
+        ?: NSBundle.mainBundle.preferredLocalizations.firstObject;
+    for (int i = 0; i < TC_LANGUAGE_COUNT; ++i)
+        if ([language isEqualToString:tcStrings[i][TC_TEXT_LANGUAGE_CODE]]) {
+            tcLanguage = i;
+            break;
+        }
     self.controls = [TCControls new];
     self.hotkeys = [TCHotkeys new];
     self.preferences = [[TCPreferences alloc] initWithHotkeys:self.hotkeys];
@@ -65,7 +72,8 @@
 - (void)changeLanguage:(NSMenuItem *)item {
     if (item.state == NSControlStateValueOn)
         return;
-    [NSUserDefaults.standardUserDefaults setObject:item.representedObject forKey:@"Language"];
+    tcLanguage = (int)item.tag;
+    [NSUserDefaults.standardUserDefaults setObject:UI(LANGUAGE_CODE) forKey:@"Language"];
     [self.controls refreshLanguage];
     [self.preferences refreshLanguage];
     TCUpdateStatusIcon(self.item.button, self.recorder != nil);
@@ -96,11 +104,10 @@
         return YES;
     [NSApp activate];
     NSAlert *alert = [NSAlert new];
-    alert.messageText = TCLabel(@"请允许 TiCap 录制屏幕", @"Allow TiCap to record the screen");
-    alert.informativeText = TCLabel(@"在系统设置的“隐私与安全性”中允许屏幕录制，然后重新打开 TiCap。",
-        @"Allow screen recording under Privacy & Security in System Settings, then reopen TiCap.");
-    [alert addButtonWithTitle:TCLabel(@"打开系统设置", @"Open System Settings")];
-    [alert addButtonWithTitle:TCLabel(@"取消", @"Cancel")];
+    alert.messageText = UI(MAC_ALLOW_CAPTURE);
+    alert.informativeText = UI(MAC_CAPTURE_INSTRUCTIONS);
+    [alert addButtonWithTitle:UI(MAC_OPEN_SETTINGS)];
+    [alert addButtonWithTitle:UI(CANCEL)];
     if (alert.runModal == NSAlertFirstButtonReturn)
         [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
             @"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]];
@@ -180,7 +187,7 @@
             return;
         if (!displays) {
             [selector cancel];
-            [NSApp presentError:error ?: TCError(TCLabel(@"截图失败。", @"Screen capture failed."))];
+            [NSApp presentError:error ?: TCError(UI(MAC_SCREEN_CAPTURE_FAILED))];
             return;
         }
         selector.selected = ^(NSRect area, BOOL region) { [weakSelf record:displays area:area region:region]; };

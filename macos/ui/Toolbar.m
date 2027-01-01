@@ -70,7 +70,7 @@ NSImageView *TCGrip(BOOL cat) {
         [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(3, 8, 4, 4)] fill];
         return YES;
     }];
-    [grip setAccessibilityLabel:TCLabel(@"移动工具栏", @"Move toolbar")];
+    [grip setAccessibilityLabel:UI(MOVE_TOOLBAR)];
     [grip.widthAnchor constraintEqualToConstant:cat ? 28 : 16].active = YES;
     [grip.heightAnchor constraintEqualToConstant:28].active = YES;
     return grip;

@@ -75,33 +75,32 @@ static void layoutRow(Row *row) {
     row->count = row->hover = 0;
     row->width = 6;
     if (row == &mainRow) {
-        addButton(row, GRIP, 22, UI("移动工具栏", "Move toolbar"));
-        addButton(row, MOSAIC, 36, UI("马赛克", "Mosaic"));
-        addButton(row, BOX, 36, UI("矩形", "Rectangle"));
-        addButton(row, OVAL, 36, UI("椭圆", "Ellipse"));
-        addButton(row, ARROW, 36, UI("箭头", "Arrow"));
-        addButton(row, LETTER, 36, UI("添加文字", "Add text"));
+        addButton(row, GRIP, 22, UI(MOVE_TOOLBAR));
+        addButton(row, MOSAIC, 36, UI(MOSAIC));
+        addButton(row, BOX, 36, UI(RECTANGLE));
+        addButton(row, OVAL, 36, UI(ELLIPSE));
+        addButton(row, ARROW, 36, UI(ARROW));
+        addButton(row, LETTER, 36, UI(WIN_ADD_TEXT));
         row->width += 8;
-        addButton(row, UNDO, 36, UI("撤销 (Ctrl+Z)", "Undo (Ctrl+Z)"));
+        addButton(row, UNDO, 36, UI(WIN_UNDO));
         row->width += 8;
-        addButton(row, CANCEL_SHOT, 36, UI("取消截图", "Cancel screenshot"));
-        addButton(row, COPY_SHOT, 36, UI("完成并复制 (Enter)", "Copy screenshot (Enter)"));
+        addButton(row, CANCEL_SHOT, 36, UI(CANCEL_SCREENSHOT));
+        addButton(row, COPY_SHOT, 36, UI(WIN_COPY_SCREENSHOT));
     } else {
-        WCHAR *brushes[] = {UI("小笔刷", "Small brush"), UI("中笔刷", "Medium brush"), UI("大笔刷", "Large brush")};
-        WCHAR *lines[] = {UI("细线", "Thin"), UI("中线", "Medium"), UI("粗线", "Thick")};
-        WCHAR *fonts[] = {UI("小号文字", "Small text"), UI("中号文字", "Medium text"), UI("大号文字", "Large text")};
+        WCHAR *brushes[] = {UI(WIN_SMALL_BRUSH), UI(WIN_MEDIUM_BRUSH), UI(WIN_LARGE_BRUSH)};
+        WCHAR *lines[] = {UI(WIN_THIN_LINE), UI(WIN_MEDIUM_LINE), UI(WIN_THICK_LINE)};
+        WCHAR *fonts[] = {UI(WIN_SMALL_TEXT), UI(WIN_MEDIUM_TEXT), UI(WIN_LARGE_TEXT)};
         BOOL stroke = active == BOX || active == OVAL || active == ARROW;
         for (int i = 0; i < 3; ++i)
             addButton(row, SIZE_FIRST + i, stroke ? 24 : 32,
                       active == MOSAIC ? brushes[i] : stroke ? lines[i] : fonts[i]);
         row->width += 8;
         if (active == MOSAIC) {
-            addButton(row, GRAIN_FIRST, 32, UI("细颗粒", "Fine pixels"));
-            addButton(row, GRAIN_FIRST + 1, 32, UI("中颗粒", "Medium pixels"));
-            addButton(row, GRAIN_FIRST + 2, 32, UI("粗颗粒", "Coarse pixels"));
+            addButton(row, GRAIN_FIRST, 32, UI(WIN_FINE_PIXELS));
+            addButton(row, GRAIN_FIRST + 1, 32, UI(WIN_MEDIUM_PIXELS));
+            addButton(row, GRAIN_FIRST + 2, 32, UI(WIN_COARSE_PIXELS));
         } else {
-            WCHAR *colors[] = {UI("红色", "Red"), UI("黄色", "Yellow"), UI("蓝色", "Blue"),
-                               UI("白色", "White"), UI("黑色", "Black")};
+            WCHAR *colors[] = {UI(RED), UI(YELLOW), UI(BLUE), UI(WHITE), UI(BLACK)};
             for (int i = 0; i < (int)ARRAYSIZE(palette); ++i)
                 addButton(row, COLOR_FIRST + i, 22, colors[i]);
         }

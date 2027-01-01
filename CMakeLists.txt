@@ -10,6 +10,10 @@ else()
     set(TICAP_RELEASE_VERSION "${PROJECT_VERSION}")
 endif()
 
+if(WIN32 OR APPLE)
+    include(cmake/i18n.cmake)
+endif()
+
 if(WIN32)
     if(CMAKE_GENERATOR MATCHES "^Ninja" AND CMAKE_C_COMPILER_ID STREQUAL "MSVC")
         # CMake can misread UTF-8 /showIncludes output as ANSI. Match the first
@@ -26,6 +30,7 @@ if(WIN32)
 
     add_executable(ticap WIN32
         windows/main.c
+        windows/language.c
         windows/capture/selection.c
         windows/capture/screenshot_editor.c
         windows/capture/recording_session.c
@@ -59,16 +64,16 @@ if(WIN32)
         windows/install/setup.c
         windows/resources/ticap.rc
         PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/ticap_version.h")
-    target_include_directories(ticap PRIVATE windows "${CMAKE_CURRENT_BINARY_DIR}")
+    target_include_directories(ticap PRIVATE windows)
     target_link_libraries(ticap PRIVATE shell32 user32 gdi32 comctl32 advapi32 version dwmapi msimg32 ole32 mfplat mfreadwrite mfuuid delayimp)
     # Windows Installer owns the UI and embeds the per-user setup actions.
-    add_library(ticap_msi MODULE windows/msi/actions.c windows/install/install.c)
+    add_library(ticap_msi MODULE windows/msi/actions.c windows/install/install.c windows/language.c)
     set_target_properties(ticap_msi PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
                           RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
     add_dependencies(ticap_msi ticap_version)
     target_compile_features(ticap_msi PRIVATE c_std_17)
     target_compile_definitions(ticap_msi PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
-    target_include_directories(ticap_msi PRIVATE windows "${CMAKE_CURRENT_BINARY_DIR}")
+    target_include_directories(ticap_msi PRIVATE windows)
     target_link_libraries(ticap_msi PRIVATE msi shell32 user32 advapi32 version ole32)
     if(MSVC)
         set_property(TARGET ticap ticap_msi PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -96,6 +101,13 @@ if(WIN32)
 elseif(APPLE)
     add_subdirectory(macos)
 endif()
+
+foreach(target ticap ticap_tests ticap_msi)
+    if(TARGET ${target})
+        target_sources(${target} PRIVATE "${i18n_source}")
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+endforeach()
 
 if(TARGET ticap_tests)
     enable_testing()

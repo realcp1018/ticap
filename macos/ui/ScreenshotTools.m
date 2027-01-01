@@ -100,8 +100,8 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
     for (NSInteger i = 0; i < 3; ++i) {
         CGFloat size = self.tool == TCMosaic ? (CGFloat[]){14, 26, 46}[i] :
             stroke ? (CGFloat[]){1, 3, 6}[i] : (CGFloat[]){15, 22, 32}[i];
-        NSString *hint = self.tool == TCText ? TCLabel(@"字号", @"Text size") :
-            stroke ? TCLabel(@"线宽", @"Line width") : TCLabel(@"笔刷", @"Brush");
+        NSString *hint = self.tool == TCText ? UI(MAC_TEXT_SIZE) :
+            stroke ? UI(MAC_LINE_WIDTH) : UI(MAC_BRUSH);
         NSButton *b = TCButton(self.tool == TCText ? @"textformat" : @"circle.fill",
             [NSString stringWithFormat:@"%@ %.0f", hint, size], self, @selector(option:), 10 + i);
         b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:7 + 4 * i weight:NSFontWeightMedium];
@@ -112,13 +112,12 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
         for (NSInteger i = 0; i < 3; ++i) {
             CGFloat grain = (CGFloat[]){5, 9, 16}[i];
             NSButton *b = TCButton(@[@"square.grid.3x3.fill", @"square.grid.2x2.fill", @"square.fill"][i],
-                [NSString stringWithFormat:@"%@ %.0f", TCLabel(@"颗粒", @"Pixel size"), grain], self, @selector(option:), 20 + i);
+                [NSString stringWithFormat:@"%@ %.0f", UI(MAC_PIXEL_SIZE), grain], self, @selector(option:), 20 + i);
             highlightTool(b, grain == self.grain);
             [row addArrangedSubview:b];
         }
     } else {
-        NSArray *names = @[TCLabel(@"红色", @"Red"), TCLabel(@"黄色", @"Yellow"), TCLabel(@"蓝色", @"Blue"),
-                           TCLabel(@"白色", @"White"), TCLabel(@"黑色", @"Black")];
+        NSArray *names = @[UI(RED), UI(YELLOW), UI(BLUE), UI(WHITE), UI(BLACK)];
         for (NSInteger i = 0; i < (NSInteger)colors.count; ++i) {
             NSButton *b = TCButton(@"circle.fill", names[i], self, @selector(option:), 30 + i);
             b.contentTintColor = colors[i];
@@ -166,9 +165,8 @@ NSBezierPath *TCArrowPath(NSPoint start, NSPoint tip, CGFloat width, BOOL snap, 
     self.bar.level = NSScreenSaverWindowLevel + 1;
     NSStackView *row = (NSStackView *)self.bar.contentView;
     [row addArrangedSubview:TCGrip(NO)];
-    NSArray *hints = @[TCLabel(@"马赛克", @"Mosaic"), TCLabel(@"矩形", @"Rectangle"), TCLabel(@"椭圆", @"Ellipse"),
-        TCLabel(@"箭头", @"Arrow"), TCLabel(@"文字", @"Text"), TCLabel(@"撤销 (⌘Z)", @"Undo (⌘Z)"),
-        TCLabel(@"取消截图", @"Cancel screenshot"), TCLabel(@"复制 (Return)", @"Copy (Return)")];
+    NSArray *hints = @[UI(MOSAIC), UI(RECTANGLE), UI(ELLIPSE), UI(ARROW), UI(MAC_TEXT),
+        UI(MAC_UNDO), UI(CANCEL_SCREENSHOT), UI(MAC_COPY_SCREENSHOT)];
     for (NSInteger i = 0; i < (NSInteger)symbols.count; ++i) {
         NSButton *b = TCButton(symbols[i], hints[i], self, @selector(press:), i + 1);
         if (b.tag == TCArrow) {

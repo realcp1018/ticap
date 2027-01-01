@@ -105,11 +105,11 @@ static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 RoundRect(dc, 5, 5, mid - 1, 33, 24, 24);
             }
             RECT left = {5, 0, mid, TOOLBAR_HEIGHT}, right = {mid, 0, TIMER_WIDTH - 5, TOOLBAR_HEIGHT};
-            DrawTextW(dc, UI("继续录制", "Continue"), -1, &left, format);
+            DrawTextW(dc, UI(CONTINUE_RECORDING), -1, &left, format);
             SetDCBrushColor(dc, hot == 2 ? RGB(87, 44, 60) : barColor(BAR_DANGER));
             RoundRect(dc, mid + 1, 5, TIMER_WIDTH - 5, 33, 24, 24);
             SetTextColor(dc, RGB(255, 152, 146));
-            DrawTextW(dc, UI("确认取消", "Discard"), -1, &right, format);
+            DrawTextW(dc, UI(DISCARD), -1, &right, format);
         } else {
             DWORD elapsed = GetTickCount() - recordingStart;
             int phase = abs((int)(elapsed % 1600) - 800);

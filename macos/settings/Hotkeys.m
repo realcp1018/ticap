@@ -71,8 +71,7 @@ static BOOL systemShortcut(UInt32 code, UInt32 mods) {
 
 // Use the same action names in Settings and conflict messages.
 - (NSString *)actionName:(TCAction)action {
-    return @[TCLabel(@"截图", @"Screenshot"), TCLabel(@"开始或停止录屏", @"Start or stop recording"),
-             TCLabel(@"切换浮窗", @"Toggle toolbar")][action - 1];
+    return @[UI(SCREENSHOT), UI(MAC_TOGGLE_RECORDING), UI(TOGGLE_TOOLBAR)][action - 1];
 }
 
 // Use the original combinations for both first launch and explicit resets.
@@ -122,7 +121,7 @@ static BOOL systemShortcut(UInt32 code, UInt32 mods) {
     }
     if (conflicts.count) {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = TCLabel(@"以下快捷键被占用或不可用，请在设置中更换", @"Shortcuts unavailable. Change them in Settings.");
+        alert.messageText = UI(MAC_SHORTCUTS_UNAVAILABLE);
         alert.informativeText = [conflicts componentsJoinedByString:@"\n"];
         [NSApp activate];
         [alert runModal];
@@ -132,10 +131,10 @@ static BOOL systemShortcut(UInt32 code, UInt32 mods) {
 // Switch each row between clearing a binding and restoring the default.
 - (void)updateShortcut:(TCAction)action {
     NSString *label = [self shortcut:action];
-    _buttons[action].title = label ?: TCLabel(@"未设置", @"Not set");
-    _resets[action].title = label ? TCLabel(@"清除", @"Clear") : TCLabel(@"恢复默认", @"Reset");
-    _resets[action].toolTip = label ? TCLabel(@"清除快捷键", @"Clear shortcut") :
-        [NSString stringWithFormat:TCLabel(@"恢复默认快捷键（%@）", @"Restore default shortcut (%@)"),
+    _buttons[action].title = label ?: UI(MAC_SHORTCUT_NOT_SET);
+    _resets[action].title = label ? UI(MAC_CLEAR) : UI(RESET);
+    _resets[action].toolTip = label ? UI(CLEAR_SHORTCUT) :
+        [NSString stringWithFormat:UI(RESTORE_SHORTCUT),
             [self defaultBinding:action][@"name"]];
 }
 
@@ -157,13 +156,13 @@ static BOOL systemShortcut(UInt32 code, UInt32 mods) {
         NSDictionary *other = [self binding:i];
         if ([other[@"key"] isEqual:binding[@"key"]] && [other[@"mods"] isEqual:binding[@"mods"]]) {
             if (i != action)
-                warning = [NSString stringWithFormat:TCLabel(@"该快捷键已用于「%@」", @"Already used by %@."), [self actionName:i]];
+                warning = [NSString stringWithFormat:UI(MAC_SHORTCUT_CONFLICT), [self actionName:i]];
             else if (_keys[i])
                 return;
         }
     }
     if (!warning && ![self registerKey:action binding:binding])
-        warning = TCLabel(@"快捷键被占用或不可用，请更换。", @"This shortcut is in use or unavailable. Try another.");
+        warning = UI(MAC_SHORTCUT_UNAVAILABLE);
     if (warning) {
         NSAlert *alert = [NSAlert new];
         alert.messageText = warning;
@@ -193,7 +192,7 @@ static BOOL systemShortcut(UInt32 code, UInt32 mods) {
 - (void)chooseShortcut:(NSButton *)button {
     [self endBinding];
     _binding = button;
-    button.title = TCLabel(@"按下新快捷键", @"Press shortcut");
+    button.title = UI(MAC_PRESS_SHORTCUT);
     __weak TCHotkeys *weakSelf = self;
     _monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskLeftMouseDown
         handler:^NSEvent *(NSEvent *event) {
@@ -218,7 +217,7 @@ static BOOL systemShortcut(UInt32 code, UInt32 mods) {
             [hotkeys changeShortcut:button.tag binding:@{}];
         else if (!mods || name.length > 2 || !key.length) {
             NSBeep();
-            button.title = TCLabel(@"请用 1–2 个修饰键", @"Use 1–2 modifiers");
+            button.title = UI(MAC_MODIFIER_COUNT);
         } else {
             [name appendString:key];
             [hotkeys changeShortcut:button.tag binding:@{@"key":@(event.keyCode), @"mods":@(mods), @"name":name}];

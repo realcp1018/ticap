@@ -257,34 +257,32 @@ static BOOL registerUninstall(const WCHAR *target, const WCHAR *directory) {
 const WCHAR *installTiCap(BOOL desktop, BOOL startup, WCHAR target[MAX_PATH]) {
     BOOL current;
     if (findMsiInstallation(target, &current))
-        return UI("已通过 MSI 安装 TiCap。如需改用 EXE，请先卸载当前版本。",
-                  "TiCap is installed via MSI. Uninstall it before switching to EXE.");
+        return UI(WIN_MSI_ALREADY_INSTALLED);
     WCHAR source[MAX_PATH], directory[MAX_PATH], startLink[MAX_PATH] = L"", desktopLink[MAX_PATH] = L"";
     if (!currentExecutable(source) ||
         !userPath(&FOLDERID_UserProgramFiles, KF_FLAG_CREATE, L"TiCap", directory) ||
         FAILED(StringCchPrintfW(target, MAX_PATH, L"%s\\ticap.exe", directory)))
-        return UI("无法获取安装目录。", "Could not locate the installation folder.");
+        return UI(WIN_INSTALL_FOLDER_MISSING);
     if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)))
-        return UI("无法初始化 Windows 快捷方式组件。", "Could not initialize Windows shortcuts.");
+        return UI(WIN_SHORTCUT_INIT_FAILED);
 
     const WCHAR *error = NULL;
     BOOL madeDirectory = CreateDirectoryW(directory, NULL);
     BOOL copied = FALSE;
     if (!madeDirectory && GetLastError() != ERROR_ALREADY_EXISTS)
-        error = UI("无法创建安装目录，请检查写入权限。", "Cannot create the installation folder. Check write permissions.");
+        error = UI(WIN_INSTALL_FOLDER_FAILED);
     else if (!(copied = CopyFileW(source, target, TRUE)))
         error = GetLastError() == ERROR_FILE_EXISTS
-            ? UI("安装目录中已有 ticap.exe，请先检查该文件。", "The installation folder already contains ticap.exe. Check the existing file first.")
-            : UI("无法复制 TiCap，请检查磁盘空间和写入权限。", "Cannot copy TiCap. Check free space and write permissions.");
+            ? UI(WIN_EXE_EXISTS) : UI(WIN_EXE_COPY_FAILED);
     else if (!updateShortcut(&FOLDERID_Programs, target, directory, startLink))
-        error = UI("无法添加到开始菜单，请检查是否有同名快捷方式。", "Cannot add TiCap to Start. Check for a shortcut with the same name.");
+        error = UI(WIN_START_MENU_FAILED);
     else if (desktop && !updateShortcut(&FOLDERID_Desktop, target, directory, desktopLink))
-        error = UI("无法创建桌面快捷方式，请检查同名文件或取消勾选。", "Cannot create the desktop shortcut. Check for an existing file or turn off this option.");
+        error = UI(WIN_DESKTOP_SHORTCUT_FAILED);
     else if (!registerUninstall(target, directory))
-        error = UI("无法注册 Windows 卸载入口。", "Could not register TiCap with Windows for uninstall.");
+        error = UI(WIN_UNINSTALL_ENTRY_FAILED);
     else if (!setAutoStart(startup, target)) {
         RegDeleteKeyW(HKEY_CURRENT_USER, uninstallKey);
-        error = UI("无法更改开机启动设置。", "Could not change startup settings.");
+        error = UI(WIN_STARTUP_FAILED);
     }
 
     if (error) {
@@ -345,22 +343,18 @@ int launchInstalled(HANDLE singleton, const WCHAR *target, BOOL trayOnly, const 
         if (replaced) {
             if (!MoveFileExW(backup, target, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
                 WCHAR message[MAX_PATH + 128];
-                StringCchPrintfW(message, ARRAYSIZE(message),
-                    UI("更新失败，无法自动恢复。旧版备份保存在：\n%s", "Update failed. Restore the previous version from:\n%s"), backup);
+                StringCchPrintfW(message, ARRAYSIZE(message), UI(WIN_UPDATE_RESTORE_FAILED), backup);
                 MessageBoxW(NULL, message, L"TiCap", MB_ICONWARNING);
                 return 1;
             }
             setInstalledVersion(target, previous);
         }
         if (startCopy(target, directory, FALSE)) {
-            MessageBoxW(NULL, UI("更新失败，已重新启动旧版 TiCap。", "Update failed. The previous version of TiCap has restarted."),
-                        L"TiCap", MB_ICONWARNING);
+            MessageBoxW(NULL, UI(WIN_UPDATE_ROLLED_BACK), L"TiCap", MB_ICONWARNING);
             return 1;
         }
     }
-    MessageBoxW(NULL, UI("无法启动已安装的 TiCap，请检查安装目录中的 ticap.exe。",
-                         "Could not start the installed copy of TiCap. Check ticap.exe in the installation folder."),
-                L"TiCap", MB_ICONWARNING);
+    MessageBoxW(NULL, UI(WIN_LAUNCH_FAILED), L"TiCap", MB_ICONWARNING);
     return 1;
 }
 

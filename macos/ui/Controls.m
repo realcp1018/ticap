@@ -25,12 +25,12 @@
     NSStackView *row = (NSStackView *)self.toolbar.contentView;
     for (NSView *view in row.arrangedSubviews) {
         if ([view isKindOfClass:NSButton.class])
-            [view setAccessibilityLabel:view.tag == TCShot ? TCLabel(@"截图", @"Screenshot") : TCLabel(@"录屏", @"Record")];
+            [view setAccessibilityLabel:view.tag == TCShot ? UI(SCREENSHOT) : UI(RECORD)];
         else
-            [view setAccessibilityHelp:TCLabel(@"移动工具栏", @"Move toolbar")];
+            [view setAccessibilityHelp:UI(MOVE_TOOLBAR)];
     }
-    [row.menu itemAtIndex:0].title = TCLabel(@"隐藏浮窗", @"Hide toolbar");
-    [row.menu itemAtIndex:1].title = TCLabel(@"恢复默认位置", @"Restore default position");
+    [row.menu itemAtIndex:0].title = UI(HIDE_TOOLBAR);
+    [row.menu itemAtIndex:1].title = UI(RESET_POSITION);
 }
 
 // Reuse the initial position and save it only when requested from the menu.
@@ -56,13 +56,13 @@
         [grip setAccessibilityHelp:grip.accessibilityLabel];
         [grip setAccessibilityLabel:@"TiCap"];
         [row addArrangedSubview:grip];
-        [row addArrangedSubview:TCButton(@"camera", TCLabel(@"截图", @"Screenshot"), self, @selector(press:), TCShot)];
-        [row addArrangedSubview:TCButton(@"record.circle", TCLabel(@"录屏", @"Record"), self, @selector(press:), TCRecord)];
+        [row addArrangedSubview:TCButton(@"camera", UI(SCREENSHOT), self, @selector(press:), TCShot)];
+        [row addArrangedSubview:TCButton(@"record.circle", UI(RECORD), self, @selector(press:), TCRecord)];
         row.menu = [[NSMenu alloc] initWithTitle:@"TiCap"];
-        NSMenuItem *hide = [row.menu addItemWithTitle:TCLabel(@"隐藏浮窗", @"Hide toolbar") action:@selector(press:) keyEquivalent:@""];
+        NSMenuItem *hide = [row.menu addItemWithTitle:UI(HIDE_TOOLBAR) action:@selector(press:) keyEquivalent:@""];
         hide.target = self;
         hide.tag = TCToggle;
-        NSMenuItem *reset = [row.menu addItemWithTitle:TCLabel(@"恢复默认位置", @"Restore default position")
+        NSMenuItem *reset = [row.menu addItemWithTitle:UI(RESET_POSITION)
                                                 action:@selector(resetToolbarPosition:) keyEquivalent:@""];
         reset.target = self;
         [self resetToolbarPosition:nil];
@@ -92,7 +92,7 @@
         [view removeFromSuperview];
     if (confirming) {
         for (int i = 0; i < 2; ++i) {
-            NSString *text = i ? TCLabel(@"确认取消", @"Discard") : TCLabel(@"继续录制", @"Continue");
+            NSString *text = i ? UI(DISCARD) : UI(CONTINUE_RECORDING);
             NSButton *b = [NSButton buttonWithTitle:text target:self action:i ? @selector(press:) : @selector(showTimerActions:)];
             b.bordered = NO;
             [b setAccessibilityLabel:text];
@@ -124,10 +124,10 @@
     [lamp.layer addAnimation:pulse forKey:@"pulse"];
     [row addArrangedSubview:lamp];
     [row addArrangedSubview:self.elapsed];
-    NSButton *stop = TCButton(@"stop.fill", TCLabel(@"停止并保存", @"Stop and save"), self, @selector(press:), TCRecord);
+    NSButton *stop = TCButton(@"stop.fill", UI(MAC_STOP_AND_SAVE), self, @selector(press:), TCRecord);
     stop.contentTintColor = TCColor(BAR_RED);
     [row addArrangedSubview:stop];
-    [row addArrangedSubview:TCButton(@"xmark", TCLabel(@"取消录屏", @"Cancel recording"), self, @selector(showTimerActions:), 0)];
+    [row addArrangedSubview:TCButton(@"xmark", UI(MAC_CANCEL_RECORDING), self, @selector(showTimerActions:), 0)];
 }
 
 // Start a recording-only timer and an optional dashed outline, both excluded from capture.
@@ -234,8 +234,7 @@
 // Confirm a completed screenshot after the selection windows have closed.
 - (void)publishScreenshot:(NSImage *)image area:(NSRect)area {
     BOOL copied = [self copyObject:image];
-    [self notice:copied ? TCLabel(@"截图已复制到剪贴板", @"Screenshot copied to clipboard")
-                        : TCLabel(@"无法复制截图", @"Could not copy screenshot") area:area];
+    [self notice:copied ? UI(SCREENSHOT_COPIED) : UI(MAC_SCREENSHOT_COPY_FAILED) area:area];
 }
 
 // Report saved files and recordings canceled by a display change.
@@ -244,20 +243,18 @@
         if (copy && ![self copyObject:file]) {
             NSAlert *alert = [NSAlert new];
             alert.messageText = displayChanged
-                ? TCLabel(@"显示器变化，录屏已保存但复制失败", @"Display changed. Recording saved. Copy failed.")
-                : TCLabel(@"录屏已保存，但复制失败", @"Recording saved. Copy failed.");
+                ? UI(DISPLAY_CHANGED_COPY_FAILED) : UI(RECORDING_COPY_FAILED);
             alert.informativeText = file.path;
             [NSApp activate];
             [alert runModal];
         } else if (displayChanged) {
-            [self notice:TCLabel(@"显示器布局已更改，录屏已停止并保存", @"Display layout changed. Recording stopped and saved.") area:area];
+            [self notice:UI(DISPLAY_CHANGED_SAVED) area:area];
         } else {
-            [self notice:copy ? TCLabel(@"录屏已保存并复制到剪贴板", @"Recording saved and copied to clipboard")
-                                : TCLabel(@"录屏已保存到本地", @"Recording saved locally") area:area];
+            [self notice:copy ? UI(RECORDING_COPIED) : UI(RECORDING_SAVED) area:area];
         }
     } else if (displayChanged)
-        [self notice:TCLabel(@"显示器布局已更改，录屏已取消", @"Display layout changed. Recording canceled.") area:area];
+        [self notice:UI(DISPLAY_CHANGED_CANCELED) area:area];
     else
-        [self notice:TCLabel(@"已取消录屏", @"Recording canceled") area:area];
+        [self notice:UI(RECORDING_CANCELED) area:area];
 }
 @end

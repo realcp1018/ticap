@@ -5,16 +5,6 @@
 #include "install/install.h"
 #include "language.h"
 
-DWORD useEnglish;
-
-// Read the same language preference in interactive and silent installer actions.
-static void loadLanguage(void) {
-    DWORD bytes = sizeof(useEnglish);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\TiCap", L"English", RRF_RT_REG_DWORD,
-                     NULL, &useEnglish, &bytes) != ERROR_SUCCESS)
-        useEnglish = PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_CHINESE;
-}
-
 // Report a blocked operation through Windows Installer, including its silent log.
 static UINT cancelSetup(MSIHANDLE session, const WCHAR *message) {
     MSIHANDLE record = MsiCreateRecord(0);
@@ -24,6 +14,18 @@ static UINT cancelSetup(MSIHANDLE session, const WCHAR *message) {
     return ERROR_INSTALL_USEREXIT;
 }
 
+// Set the localized message before Windows Installer evaluates the downgrade condition.
+__declspec(dllexport) UINT __stdcall LocalizeDowngrade(MSIHANDLE session) {
+    WCHAR name[64], message[256];
+    DWORD length = ARRAYSIZE(name);
+    loadLanguage();
+    if (MsiGetPropertyW(session, L"ProductName", name, &length) != ERROR_SUCCESS ||
+        FAILED(StringCchPrintfW(message, ARRAYSIZE(message), UI(WIN_MSI_DOWNGRADE), name)) ||
+        MsiSetPropertyW(session, L"DowngradeMessage", message) != ERROR_SUCCESS)
+        return ERROR_INSTALL_FAILURE;
+    return ERROR_SUCCESS;
+}
+
 // Refuse a second installation method before either wizard or silent setup proceeds.
 __declspec(dllexport) UINT __stdcall CheckInstall(MSIHANDLE session) {
     WCHAR path[MAX_PATH];
@@ -31,8 +33,7 @@ __declspec(dllexport) UINT __stdcall CheckInstall(MSIHANDLE session) {
     if (!findInstallation(path, &current))
         return ERROR_SUCCESS;
     loadLanguage();
-    const WCHAR *message = UI("TiCap 已通过 EXE 安装。要更新到新版本，请继续使用 EXE 安装包。\r\n如需改用 MSI 安装，请先卸载当前版本。",
-                              "TiCap was installed using the EXE. To update it, run the latest EXE.\r\nTo switch to MSI, uninstall the current version first.");
+    const WCHAR *message = UI(WIN_EXE_ALREADY_INSTALLED);
     if (MsiEvaluateConditionW(session, L"UILevel = 5") != MSICONDITION_TRUE)
         return cancelSetup(session, message);
     MessageBoxW(NULL, message, L"TiCap", MB_ICONINFORMATION);
@@ -49,8 +50,7 @@ __declspec(dllexport) UINT __stdcall StopTiCap(MSIHANDLE session) {
     if (stopInstalled(path))
         return ERROR_SUCCESS;
     loadLanguage();
-    return cancelSetup(session, UI("无法自动退出 TiCap。请先完成截图或录屏，关闭设置窗口后重试。若仍无法退出，请从托盘手动退出 TiCap。",
-                                   "TiCap couldn't close automatically. Finish any capture or recording, close Settings and try again. If the problem persists, quit TiCap from the system tray."));
+    return cancelSetup(session, UI(WIN_EXIT_FAILED));
 }
 
 // Populate Windows Installer's native controls without opening a separate window.
@@ -74,19 +74,18 @@ __declspec(dllexport) UINT __stdcall PrepareWizard(MSIHANDLE session) {
             return ERROR_INSTALL_FAILURE;
     }
     const struct { const WCHAR *name, *value; } properties[] = {
-        {L"WizardHeading", upgrade ? UI("更新 TiCap", "Update TiCap") : UI("安装 TiCap", "Install TiCap")},
-        {L"WizardNote", upgrade ? UI("TiCap 将自动重启，并保留个人设置和快捷方式。", "TiCap will restart and keep your settings and shortcuts.")
-                                : UI("安装后，可在开始菜单中搜索 TiCap。", "After installation, find TiCap in the Start menu.")},
-        {L"DesktopText", UI("创建桌面快捷方式", "Create a desktop shortcut")},
-        {L"StartupText", UI("开机启动", "Launch at sign-in")},
-        {L"LaunchText", UI("安装完成后启动 TiCap", "Launch TiCap after installation")},
-        {L"CurrentText", UI("当前版本", "Current version")},
-        {L"NewText", UI("新版本", "New version")},
+        {L"WizardHeading", upgrade ? UI(WIN_UPDATE_TITLE) : UI(WIN_INSTALL_TITLE)},
+        {L"WizardNote", upgrade ? UI(WIN_MSI_UPDATE_NOTE) : UI(WIN_MSI_INSTALL_NOTE)},
+        {L"DesktopText", UI(WIN_DESKTOP_SHORTCUT)},
+        {L"StartupText", UI(WIN_LAUNCH_AT_SIGN_IN)},
+        {L"LaunchText", UI(WIN_LAUNCH_AFTER_INSTALL)},
+        {L"CurrentText", UI(WIN_CURRENT_VERSION)},
+        {L"NewText", UI(WIN_NEW_VERSION)},
         {L"CurrentVersion", version},
-        {L"ConfirmText", upgrade ? UI("立即更新", "Update now") : UI("一键安装", "Install")},
-        {L"CancelText", UI("取消", "Cancel")},
-        {L"ProgressHeading", upgrade ? UI("正在更新 TiCap", "Updating TiCap") : UI("正在安装 TiCap", "Installing TiCap")},
-        {L"ProgressNote", UI("完成后此窗口将自动关闭。", "This window will close automatically when finished.")},
+        {L"ConfirmText", upgrade ? UI(WIN_UPDATE_NOW) : UI(WIN_INSTALL)},
+        {L"CancelText", UI(CANCEL)},
+        {L"ProgressHeading", upgrade ? UI(WIN_UPDATING) : UI(WIN_INSTALLING)},
+        {L"ProgressNote", UI(WIN_INSTALL_PROGRESS_NOTE)},
         {L"TICAP_STARTUP", upgrade ? L"" : L"1"},
         {L"TICAP_LAUNCH", L"1"}
     };

@@ -8,7 +8,7 @@ set(capture_sources
     capture/RecordingFiles.m
     ui/Toolbar.m
     ui/ScreenshotTools.m)
-add_executable(ticap MACOSX_BUNDLE main.m ${capture_sources}
+add_executable(ticap MACOSX_BUNDLE main.m ${capture_sources} ${plist_strings}
     capture/Recorder.m
     ui/StatusMenu.m
     ui/Controls.m
@@ -21,6 +21,11 @@ if(BUILD_TESTING)
     target_include_directories(ticap_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 set_source_files_properties(resources/TiCap.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+foreach(strings IN LISTS plist_strings)
+    get_filename_component(directory "${strings}" DIRECTORY)
+    get_filename_component(lproj "${directory}" NAME)
+    set_source_files_properties("${strings}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/${lproj}")
+endforeach()
 set_target_properties(ticap PROPERTIES OUTPUT_NAME TiCap
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/resources/Info.plist.in")
 target_include_directories(ticap PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -35,6 +40,7 @@ target_link_libraries(ticap PRIVATE objc
 add_custom_target(ticap_bundle ALL
     COMMAND "${CMAKE_COMMAND}" "-DRELEASE_VERSION=${TICAP_RELEASE_VERSION}"
             "-DPLIST=$<TARGET_BUNDLE_DIR:ticap>/Contents/Info.plist"
+            "-Dlocalizations=${localizations}" "-Dcapture_usage=${capture_usage}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/Bundle.cmake"
     DEPENDS ticap
     VERBATIM)

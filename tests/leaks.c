@@ -10,7 +10,6 @@
 #include <psapi.h>
 
 void testEditor(int command);
-DWORD useEnglish = 1;
 HWND recordingWindow;
 static BOOL discard;
 static WCHAR folder[MAX_PATH];

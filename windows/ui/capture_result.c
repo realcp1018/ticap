@@ -1,6 +1,7 @@
 #include "capture_result.h"
 #include <shellapi.h>
 #include <shlobj.h>
+#include <strsafe.h>
 #include "tray.h"
 #include "toolbar_style.h"
 #include "language.h"
@@ -135,19 +136,18 @@ static BOOL copyRecording(HWND hwnd, const WCHAR *path) {
 void showRecordingResult(HWND hwnd, RECT area, const WCHAR *path, HRESULT result, BOOL displayChanged, BOOL copyVideo) {
     if (result == S_FALSE) {
         if (displayChanged)
-            MessageBoxW(hwnd, UI("显示器布局已更改，录屏已取消。", "Display layout changed. Recording canceled."), L"TiCap", MB_ICONINFORMATION);
+            MessageBoxW(hwnd, UI(DISPLAY_CHANGED_CANCELED), L"TiCap", MB_ICONINFORMATION);
     } else if (result == HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE)) {
-        MessageBoxW(hwnd, UI("保存路径过长，请选择其他目录。", "Path too long. Choose another recording folder."), L"TiCap", MB_ICONWARNING);
+        MessageBoxW(hwnd, UI(WIN_RECORDING_PATH_TOO_LONG), L"TiCap", MB_ICONWARNING);
     } else if (FAILED(result)) {
         WCHAR message[160];
-        wsprintfW(message, UI("录屏失败 (0x%08X)。请检查选区大小、系统媒体组件和视频目录写入权限。", "Recording failed (0x%08X). Check the region size, media components and write access to the recording folder."), (UINT)result);
+        StringCchPrintfW(message, ARRAYSIZE(message), UI(WIN_RECORDING_FAILED), (UINT)result);
         MessageBoxW(hwnd, message, L"TiCap", MB_ICONWARNING);
     } else if (copyVideo && !copyRecording(hwnd, path)) {
         notifyCopyFailure(path, displayChanged);
     } else if (displayChanged) {
-        showCaptureSuccess(area, UI("显示器布局已更改，录屏已停止并保存", "Display layout changed. Recording stopped and saved."), 3000);
+        showCaptureSuccess(area, UI(DISPLAY_CHANGED_SAVED), 3000);
     } else {
-        showCaptureSuccess(area, copyVideo ? UI("录屏已保存并复制到剪贴板", "Recording saved and copied to clipboard")
-                                               : UI("录屏已保存到本地", "Recording saved locally"), 2000);
+        showCaptureSuccess(area, copyVideo ? UI(RECORDING_COPIED) : UI(RECORDING_SAVED), 2000);
     }
 }

@@ -11,7 +11,6 @@
 #include "ui/toolbar.h"
 #include "ui/tray.h"
 
-DWORD useEnglish;
 static BOOL installed, msi;
 
 // Route notifications, dragging and button interactions on the UI thread.
@@ -71,15 +70,15 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             ShowWindow(hwnd, IsWindowVisible(hwnd) ? SW_HIDE : SW_SHOWNOACTIVATE);
         else if (LOWORD(wp) == RESET_POSITION)
             resetToolbarPosition(hwnd);
-        else if (LOWORD(wp) == USE_CHINESE || LOWORD(wp) == USE_ENGLISH) {
-            DWORD next = LOWORD(wp) == USE_ENGLISH;
-            if (RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey, L"English", REG_DWORD,
-                                &next, sizeof(next)) == ERROR_SUCCESS) {
-                useEnglish = next;
+        else if (LOWORD(wp) >= LANGUAGE_FIRST && LOWORD(wp) < LANGUAGE_FIRST + TC_LANGUAGE_COUNT) {
+            int next = LOWORD(wp) - LANGUAGE_FIRST;
+            if (saveLanguage(next)) {
+                tcLanguage = next;
                 refreshTrayTip(recordingActive());
                 refreshToolbarTips(hwnd);
+                refreshSettingsLanguage();
             } else {
-                MessageBoxW(hwnd, UI("无法保存语言设置。", "Could not save the language setting."), L"TiCap", MB_ICONWARNING);
+                MessageBoxW(hwnd, UI(WIN_SAVE_LANGUAGE_FAILED), L"TiCap", MB_ICONWARNING);
             }
         } else if (LOWORD(wp) == SETTINGS) {
             showSettings();
@@ -121,10 +120,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
         (BOOL (WINAPI *)(DPI_AWARENESS_CONTEXT))GetProcAddress(user32, "SetProcessDpiAwarenessContext");
     if (!setContext || !setContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
         SetProcessDPIAware();
-    DWORD languageSize = sizeof(useEnglish);
-    if (RegGetValueW(HKEY_CURRENT_USER, settingsKey, L"English", RRF_RT_REG_DWORD,
-                     NULL, &useEnglish, &languageSize) != ERROR_SUCCESS)
-        useEnglish = PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_CHINESE;
+    loadLanguage();
     WCHAR target[MAX_PATH], msiTarget[MAX_PATH];
     BOOL hasMsi = findMsiInstallation(msiTarget, &msi);
     BOOL found = !msi && findInstallation(target, &installed);

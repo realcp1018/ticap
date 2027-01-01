@@ -445,7 +445,7 @@ enum { TCTextStill, TCMoveField, TCMoveMark };
         self.field.usesSingleLineMode = NO;
         [self.field.cell setWraps:YES];
         NSImage *icon = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill"
-            accessibilityDescription:TCLabel(@"删除文字", @"Delete text")];
+            accessibilityDescription:UI(MAC_DELETE_TEXT)];
         self.removeButton = [NSButton buttonWithImage:icon target:self action:@selector(deleteText:)];
         self.removeButton.bordered = NO;
         self.removeButton.contentTintColor = NSColor.systemRedColor;

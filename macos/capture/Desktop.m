@@ -90,7 +90,7 @@ NSImage *TCBitmap(NSSize size, CGFloat scale, void (^draw)(void)) {
                                 display.image = [[NSImage alloc] initWithCGImage:pixels size:display.frame.size];
                                 CGImageRelease(pixels);
                             } else {
-                                failure = problem ?: TCError(TCLabel(@"无法获取屏幕画面。", @"Could not capture the display."));
+                                failure = problem ?: TCError(UI(MAC_DISPLAY_CAPTURE_FAILED));
                             }
                             dispatch_group_leave(group);
                         });
@@ -98,7 +98,7 @@ NSImage *TCBitmap(NSSize size, CGFloat scale, void (^draw)(void)) {
             }
             dispatch_group_notify(group, dispatch_get_main_queue(), ^{
                 if (!displays.count || displays.count != NSScreen.screens.count)
-                    failure = TCError(TCLabel(@"显示器布局已变化，请重试。", @"Display layout changed. Try again."));
+                    failure = TCError(UI(MAC_DISPLAY_CHANGED));
                 completion(failure ? nil : displays, failure);
             });
         });

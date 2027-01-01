@@ -2,6 +2,7 @@
 #include "settings.h"
 #include "hotkeys.h"
 #include <shlobj.h>
+#include <strsafe.h>
 #include "app_messages.h"
 #include "language.h"
 #include "capture/recording_files.h"
@@ -13,7 +14,6 @@
 #include "ui/dialog_controls.h"
 #include "ticap_version.h"
 
-const WCHAR settingsKey[] = L"Software\\TiCap";
 static HWND settingsOwner;
 static HWND settings;
 static HWND shortcutTip;
@@ -176,8 +176,8 @@ static void saveRetention(HWND dlg) {
         return;
     }
     SetDlgItemInt(dlg, IDC_CLEANUP_DAYS, cleanupDays, FALSE);
-    shortcutWarning(GetDlgItem(dlg, IDC_CLEANUP_DAYS), valid ? UI("无法保存保留天数", "Could not save retention days")
-                     : UI("请输入 1 到 365 之间的整数", "Enter a whole number from 1 to 365"));
+    shortcutWarning(GetDlgItem(dlg, IDC_CLEANUP_DAYS),
+                    valid ? UI(WIN_SAVE_RETENTION_FAILED) : UI(INVALID_RETENTION_DAYS));
 }
 
 // Keep native keyboard and button behavior while painting the settings controls.
@@ -249,10 +249,10 @@ static LRESULT CALLBACK settingsControl(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         DWORD_PTR part = action ? SHORTCUT_ACTION : SHORTCUT_TEXT;
         if (msg == WM_MOUSEHOVER && !GetCapture() && !shortcutTip && !awaitingKey) {
             WCHAR restore[128], label[84];
-            const WCHAR *message = action ? UI("清除快捷键", "Clear shortcut") : UI("点击可更改快捷键", "Click to change shortcut");
+            const WCHAR *message = action ? UI(CLEAR_SHORTCUT) : UI(WIN_CHANGE_SHORTCUT);
             if (action && !shortcutKey(index, FALSE)) {
                 formatShortcut(shortcutKey(index, TRUE), label);
-                wsprintfW(restore, UI("恢复默认快捷键（%s）", "Restore default shortcut (%s)"), label);
+                StringCchPrintfW(restore, ARRAYSIZE(restore), UI(RESTORE_SHORTCUT), label);
                 message = restore;
             }
             showShortcutTip(hwnd, message, part);
@@ -288,7 +288,7 @@ static LRESULT CALLBACK settingsControl(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             return 0;
         awaitingKey = FALSE;
         if (wp == VK_LWIN || wp == VK_RWIN || GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) {
-            shortcutWarning(hwnd, UI("不支持 Win 键，请用 Ctrl、Alt 或 Shift", "Use Ctrl, Alt or Shift instead of Win"));
+            shortcutWarning(hwnd, UI(WIN_UNSUPPORTED_WIN_KEY));
             return 0;
         }
         BYTE flags = 0;
@@ -296,7 +296,7 @@ static LRESULT CALLBACK settingsControl(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         if (GetKeyState(VK_MENU) < 0) flags |= HOTKEYF_ALT;
         if (GetKeyState(VK_SHIFT) < 0) flags |= HOTKEYF_SHIFT;
         if (flags == (HOTKEYF_CONTROL | HOTKEYF_ALT | HOTKEYF_SHIFT)) {
-            shortcutWarning(hwnd, UI("快捷键最多支持 3 个按键", "Use up to 3 keys"));
+            shortcutWarning(hwnd, UI(WIN_TOO_MANY_KEYS));
             return 0;
         }
         if (wp == VK_CONTROL || wp == VK_MENU || wp == VK_SHIFT) {
@@ -308,7 +308,7 @@ static LRESULT CALLBACK settingsControl(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         if (wp == VK_BACK && !flags)
             key = 0;
         else if (!validShortcut(key)) {
-            shortcutWarning(hwnd, UI("请先按住 Ctrl、Alt 或 Shift，最多 3 个键", "Start with Ctrl, Alt or Shift. Up to 3 keys."));
+            shortcutWarning(hwnd, UI(WIN_START_WITH_MODIFIER));
             return 0;
         }
         applyShortcut(hwnd, key);
@@ -317,7 +317,7 @@ static LRESULT CALLBACK settingsControl(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     if (field && (msg == WM_KEYUP || msg == WM_SYSKEYUP) && awaitingKey &&
         GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_MENU) >= 0 && GetKeyState(VK_SHIFT) >= 0) {
         awaitingKey = FALSE;
-        shortcutWarning(hwnd, UI("请按住 Ctrl、Alt 或 Shift，再按一个其他键", "Hold Ctrl, Alt or Shift and press another key"));
+        shortcutWarning(hwnd, UI(WIN_HOLD_MODIFIER));
     }
     if (field && (msg == WM_KEYUP || msg == WM_SYSKEYUP || msg == WM_CHAR || msg == WM_SYSCHAR))
         return 0;
@@ -402,7 +402,7 @@ static void chooseFolder(HWND hwnd, BOOL reset) {
                                        &IID_IFileDialog, (void **)&dialog))) {
             FILEOPENDIALOGOPTIONS options;
             IShellItem *item;
-            IFileDialog_SetTitle(dialog, UI("选择录屏保存目录", "Choose a recording folder"));
+            IFileDialog_SetTitle(dialog, UI(WIN_CHOOSE_FOLDER));
             if (SUCCEEDED(IFileDialog_GetOptions(dialog, &options)) &&
                 SUCCEEDED(IFileDialog_SetOptions(dialog, options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT)) &&
                 SUCCEEDED(showFolderDialog(dialog, hwnd)) &&
@@ -414,7 +414,7 @@ static void chooseFolder(HWND hwnd, BOOL reset) {
                         selected = TRUE;
                     } else
                         shortcutWarning(GetDlgItem(hwnd, IDC_PICK_FOLDER),
-                            UI("保存路径过长，请选择其他目录", "Path too long. Choose another folder."));
+                            UI(WIN_FOLDER_PATH_TOO_LONG));
                     CoTaskMemFree(folder);
                 }
                 IShellItem_Release(item);
@@ -428,11 +428,41 @@ static void chooseFolder(HWND hwnd, BOOL reset) {
     if (RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey, L"VideoFolder", REG_SZ,
                         path, (lstrlenW(path) + 1) * sizeof(WCHAR)) != ERROR_SUCCESS) {
         shortcutWarning(GetDlgItem(hwnd, reset ? IDC_DEFAULT_FOLDER : IDC_PICK_FOLDER),
-                        UI("无法保存录屏目录，已保留原目录", "Could not save the folder. Previous folder kept."));
+                        UI(WIN_SAVE_FOLDER_FAILED));
         return;
     }
     lstrcpyW(videoFolder, path);
-    SetDlgItemTextW(hwnd, IDC_FOLDER_PATH, path[0] ? path : UI("视频\\TiCap", "Videos\\TiCap"));
+    SetDlgItemTextW(hwnd, IDC_FOLDER_PATH, path[0] ? path : UI(WIN_DEFAULT_FOLDER));
+}
+
+// Update the open dialog without resetting hotkeys or the retention field.
+void refreshSettingsLanguage(void) {
+    if (!settings)
+        return;
+    shortcutWarning(NULL, NULL);
+    WCHAR title[128];
+    StringCchPrintfW(title, ARRAYSIZE(title), L"TiCap " TICAP_VERSION L" · %s", UI(SETTINGS));
+    SetWindowTextW(settings, title);
+    SetDlgItemTextW(settings, IDC_SCREENSHOT_LABEL, UI(SCREENSHOT));
+    SetDlgItemTextW(settings, IDC_TOGGLE_LABEL, UI(TOGGLE_TOOLBAR));
+    SetDlgItemTextW(settings, IDC_RECORD_LABEL, UI(RECORD));
+    SetDlgItemTextW(settings, IDC_SHORTCUTS_HEADING, UI(WIN_KEYBOARD_SHORTCUTS));
+    SetDlgItemTextW(settings, IDC_RECORDING_HEADING, UI(WIN_RECORDING));
+    SetDlgItemTextW(settings, IDC_GENERAL_HEADING, UI(WIN_GENERAL));
+    SetDlgItemTextW(settings, IDC_FOLDER_LABEL, UI(WIN_SAVE_FOLDER));
+    SetDlgItemTextW(settings, IDC_COPY_LABEL, UI(WIN_COPY_RECORDING));
+    SetDlgItemTextW(settings, IDC_AUTOSTART_LABEL, UI(WIN_LAUNCH_AT_SIGN_IN));
+    SetDlgItemTextW(settings, IDC_COPY_VIDEO, UI(WIN_COPY_RECORDING));
+    SetDlgItemTextW(settings, IDC_AUTOSTART, UI(WIN_LAUNCH_AT_SIGN_IN));
+    SetDlgItemTextW(settings, IDC_INSTALL_LABEL, UI(WIN_ADD_TO_START));
+    SetDlgItemTextW(settings, IDC_INSTALL_APP, UI(WIN_INSTALL_APP));
+    SetDlgItemTextW(settings, IDC_RETENTION_PREFIX, UI(WIN_RETENTION_PREFIX));
+    SetDlgItemTextW(settings, IDC_RETENTION_SUFFIX, UI(WIN_RETENTION_SUFFIX));
+    SetDlgItemTextW(settings, IDC_CLEAN_RECORDINGS, UI(WIN_CLEAN_RECORDINGS));
+    SetDlgItemTextW(settings, IDC_DEFAULT_FOLDER, UI(RESET));
+    SetDlgItemTextW(settings, IDC_PICK_FOLDER, UI(WIN_BROWSE));
+    SetDlgItemTextW(settings, IDC_FOLDER_PATH, videoFolder[0] ? videoFolder : UI(WIN_DEFAULT_FOLDER));
+    RedrawWindow(settings, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 
 // Edit the bindings in native hotkey controls and keep the dialog open on conflict.
@@ -440,34 +470,13 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     static HFONT heading;
     if (msg == WM_INITDIALOG) {
         settings = dlg;
-        SetWindowTextW(dlg, useEnglish ? L"TiCap " TICAP_VERSION L" · Settings" : L"TiCap " TICAP_VERSION L" · 设置");
-        if (useEnglish) {
-            SetDlgItemTextW(dlg, IDC_SCREENSHOT_LABEL, L"Screenshot");
-            SetDlgItemTextW(dlg, IDC_TOGGLE_LABEL, L"Toggle toolbar");
-            SetDlgItemTextW(dlg, IDC_RECORD_LABEL, L"Record");
-            SetDlgItemTextW(dlg, IDC_SHORTCUTS_HEADING, L"Keyboard shortcuts");
-            SetDlgItemTextW(dlg, IDC_RECORDING_HEADING, L"Recording");
-            SetDlgItemTextW(dlg, IDC_GENERAL_HEADING, L"General");
-            SetDlgItemTextW(dlg, IDC_FOLDER_LABEL, L"Save folder");
-            SetDlgItemTextW(dlg, IDC_COPY_LABEL, L"Copy file to clipboard after recording");
-            SetDlgItemTextW(dlg, IDC_AUTOSTART_LABEL, L"Launch at sign-in");
-            SetDlgItemTextW(dlg, IDC_COPY_VIDEO, L"Copy file to clipboard after recording");
-            SetDlgItemTextW(dlg, IDC_AUTOSTART, L"Launch at sign-in");
-            SetDlgItemTextW(dlg, IDC_INSTALL_LABEL, L"Add to Start");
-            SetDlgItemTextW(dlg, IDC_INSTALL_APP, L"Install TiCap…");
-            SetDlgItemTextW(dlg, IDC_RETENTION_PREFIX, L"Keep for");
-            SetDlgItemTextW(dlg, IDC_RETENTION_SUFFIX, L"days. Recycle older clips at startup.");
-            SetDlgItemTextW(dlg, IDC_CLEAN_RECORDINGS, L"Recycle old recordings at startup");
-            SetDlgItemTextW(dlg, IDC_DEFAULT_FOLDER, L"Reset");
-            SetDlgItemTextW(dlg, IDC_PICK_FOLDER, L"Browse");
-        }
+        refreshSettingsLanguage();
         LOGFONTW lf;
         GetObjectW((HFONT)SendMessageW(dlg, WM_GETFONT, 0, 0), sizeof(lf), &lf);
         lf.lfWeight = FW_BOLD;
         heading = CreateFontIndirectW(&lf);
         for (int i = IDC_SHORTCUTS_HEADING; i <= IDC_GENERAL_HEADING; ++i)
             SendDlgItemMessageW(dlg, i, WM_SETFONT, (WPARAM)heading, FALSE);
-        SetDlgItemTextW(dlg, IDC_FOLDER_PATH, videoFolder[0] ? videoFolder : UI("视频\\TiCap", "Videos\\TiCap"));
         CheckDlgButton(dlg, IDC_COPY_VIDEO, copyVideo ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dlg, IDC_AUTOSTART, autoStartEnabled() ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dlg, IDC_CLEAN_RECORDINGS, cleanOnStartup ? BST_CHECKED : BST_UNCHECKED);
@@ -572,7 +581,7 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         DWORD next = IsDlgButtonChecked(dlg, id) == BST_CHECKED;
         if (RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey, name, REG_DWORD, &next, sizeof(next)) != ERROR_SUCCESS) {
             CheckDlgButton(dlg, id, *value ? BST_CHECKED : BST_UNCHECKED);
-            shortcutWarning(GetDlgItem(dlg, id), UI("保存失败，已恢复原设置", "Could not save. Previous setting restored."));
+            shortcutWarning(GetDlgItem(dlg, id), UI(WIN_SAVE_SETTING_FAILED));
             return TRUE;
         }
         *value = next;
@@ -584,13 +593,13 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_COMMAND && LOWORD(wp) == IDC_AUTOSTART && HIWORD(wp) == BN_CLICKED) {
         if (!setAutoStart(IsDlgButtonChecked(dlg, IDC_AUTOSTART) == BST_CHECKED, NULL))
-            MessageBoxW(dlg, UI("无法更改开机启动设置。", "Could not change startup settings."), L"TiCap", MB_ICONWARNING);
+            MessageBoxW(dlg, UI(WIN_STARTUP_FAILED), L"TiCap", MB_ICONWARNING);
         CheckDlgButton(dlg, IDC_AUTOSTART, autoStartEnabled() ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
     }
     if (msg == WM_COMMAND && LOWORD(wp) == IDC_INSTALL_APP && HIWORD(wp) == BN_CLICKED && !installed) {
         if (recordingActive() || desktopSelectionActive()) {
-            shortcutWarning(GetDlgItem(dlg, IDC_INSTALL_APP), UI("请先结束当前截图或录屏", "Finish the current capture first"));
+            shortcutWarning(GetDlgItem(dlg, IDC_INSTALL_APP), UI(WIN_FINISH_CAPTURE));
             return TRUE;
         }
         EnableWindow(settingsOwner, FALSE);

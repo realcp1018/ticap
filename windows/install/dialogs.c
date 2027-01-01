@@ -27,15 +27,13 @@ static INT_PTR CALLBACK installProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 static INT_PTR CALLBACK uninstallProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) {
         SetWindowLongPtrW(dlg, DWLP_USER, lp);
-        if (useEnglish) {
-            SetDlgItemTextW(dlg, IDC_SETUP_TITLE, L"Uninstall TiCap?");
-            SetDlgItemTextW(dlg, IDC_SETUP_LINE1, L"Screenshots and recordings will be kept.");
-            SetDlgItemTextW(dlg, IDC_KEEP_SETTINGS_LABEL, L"Keep personal settings");
-            SetDlgItemTextW(dlg, IDC_KEEP_SETTINGS, L"Keep personal settings");
-            SetDlgItemTextW(dlg, IDC_SETUP_LINE2, L"Includes hotkeys, language and recording folder.");
-            SetDlgItemTextW(dlg, IDCANCEL, L"Cancel");
-            SetDlgItemTextW(dlg, IDOK, L"Uninstall");
-        }
+        SetDlgItemTextW(dlg, IDC_SETUP_TITLE, UI(WIN_UNINSTALL_TITLE));
+        SetDlgItemTextW(dlg, IDC_SETUP_LINE1, UI(WIN_UNINSTALL_KEEP_FILES));
+        SetDlgItemTextW(dlg, IDC_KEEP_SETTINGS_LABEL, UI(WIN_KEEP_SETTINGS));
+        SetDlgItemTextW(dlg, IDC_KEEP_SETTINGS, UI(WIN_KEEP_SETTINGS));
+        SetDlgItemTextW(dlg, IDC_SETUP_LINE2, UI(WIN_KEEP_SETTINGS_HINT));
+        SetDlgItemTextW(dlg, IDCANCEL, UI(CANCEL));
+        SetDlgItemTextW(dlg, IDOK, UI(WIN_UNINSTALL));
         CheckDlgButton(dlg, IDC_KEEP_SETTINGS, BST_CHECKED);
     }
     if (msg == WM_COMMAND && HIWORD(wp) == STN_CLICKED && LOWORD(wp) == IDC_KEEP_SETTINGS_LABEL) {
@@ -55,7 +53,7 @@ static INT_PTR CALLBACK uninstallProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) 
 BOOL offerInstall(HWND owner) {
     INT_PTR result = DialogBoxW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_INSTALL), owner, installProc);
     if (result == IDOK)
-        RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey, L"English", REG_DWORD, &useEnglish, sizeof(useEnglish));
+        saveLanguage(tcLanguage);
     return result == IDOK;
 }
 
@@ -70,9 +68,7 @@ int confirmUpdate(BOOL running, const WCHAR *version) {
     BOOL confirmed = !capturing &&
         DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_UPDATE), NULL, updateProc, (LPARAM)version) == IDOK;
     if (capturing || (confirmed && running && !stopInstalled(NULL))) {
-        MessageBoxW(NULL, UI("请先完成截图或录屏并关闭设置窗口，再重新打开新版 TiCap。",
-                              "Finish any capture and close Settings, then open the new TiCap again."),
-                    L"TiCap", MB_ICONWARNING);
+        MessageBoxW(NULL, UI(WIN_BUSY_UPDATE), L"TiCap", MB_ICONWARNING);
         return -1;
     }
     return confirmed ? IDOK : IDCANCEL;
@@ -85,23 +81,17 @@ int confirmUninstall(const WCHAR *target, BOOL running) {
                         (LPARAM)&keepSettings) != IDOK)
         return 0;
     if (running && !stopInstalled(NULL)) {
-        MessageBoxW(NULL, UI("请先完成截图或录屏，关闭设置窗口并从托盘退出 TiCap 后再卸载。",
-                              "Finish any capture, close Settings and quit TiCap from the tray before uninstalling."),
-                    L"TiCap", MB_ICONWARNING);
+        MessageBoxW(NULL, UI(WIN_BUSY_UNINSTALL), L"TiCap", MB_ICONWARNING);
         return 1;
     }
     if (!uninstallTiCap(target)) {
-        MessageBoxW(NULL, UI("无法卸载 TiCap，请检查安装目录和文件权限后重试。",
-                              "Could not uninstall TiCap. Check the installation folder and file permissions, then try again."),
-                    L"TiCap", MB_ICONWARNING);
+        MessageBoxW(NULL, UI(WIN_UNINSTALL_FAILED), L"TiCap", MB_ICONWARNING);
         return 1;
     }
     if (!keepSettings) {
         LSTATUS status = RegDeleteKeyW(HKEY_CURRENT_USER, settingsKey);
         if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
-            MessageBoxW(NULL, UI("TiCap 已卸载，但无法删除个人设置。",
-                                  "TiCap was uninstalled, but personal settings could not be removed."),
-                        L"TiCap", MB_ICONWARNING);
+            MessageBoxW(NULL, UI(WIN_SETTINGS_REMOVAL_FAILED), L"TiCap", MB_ICONWARNING);
     }
     return 0;
 }

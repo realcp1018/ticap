@@ -8,12 +8,9 @@
 // Direct standalone downloads to the matching MSI without replacing its files.
 void showMsiNotice(const WCHAR *version) {
     WCHAR message[256];
-    const WCHAR *text = UI("已通过 MSI 安装 TiCap。请使用 MSI 安装包更新。如需改用 EXE，请先卸载当前版本。",
-                           "TiCap is installed via MSI. Use an MSI to update, or uninstall TiCap before switching to EXE.");
+    const WCHAR *text = UI(WIN_MSI_NOTICE);
     if (version && SUCCEEDED(StringCchPrintfW(message, ARRAYSIZE(message),
-            UI("已通过 MSI 安装 TiCap %s。要更新到 %s，请下载对应的 MSI 安装包。",
-               "TiCap %s is installed via MSI. To update to %s, download the matching MSI package."),
-            version, L"" TICAP_VERSION)))
+            UI(WIN_MSI_UPDATE_NOTICE), version, L"" TICAP_VERSION)))
         text = message;
     MessageBoxW(NULL, text, L"TiCap", MB_ICONINFORMATION);
 }
@@ -72,17 +69,19 @@ INT_PTR setupDialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp, int initialFocus) 
 // Share the initial choices and label clicks between the two installers.
 INT_PTR installDialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) {
-        if (useEnglish) {
-            SetDlgItemTextW(dlg, IDC_SETUP_TITLE, L"Install TiCap");
-            SetDlgItemTextW(dlg, IDC_SETUP_LINE1, L"Find TiCap in Start or press Win and type TiCap.");
-            SetDlgItemTextW(dlg, IDC_SETUP_LINE2, L"After installation you can delete the downloaded file.");
-            SetDlgItemTextW(dlg, IDC_DESKTOP_LINK_LABEL, L"Create a desktop shortcut");
-            SetDlgItemTextW(dlg, IDC_DESKTOP_LINK, L"Create a desktop shortcut");
-            SetDlgItemTextW(dlg, IDC_SIGN_IN_LABEL, L"Launch at sign-in");
-            SetDlgItemTextW(dlg, IDC_AUTOSTART, L"Launch at sign-in");
-            SetDlgItemTextW(dlg, IDCANCEL, L"Not now");
-            SetDlgItemTextW(dlg, IDOK, L"Install");
+        SetDlgItemTextW(dlg, IDC_SETUP_TITLE, UI(WIN_INSTALL_TITLE));
+        SetDlgItemTextW(dlg, IDC_SETUP_LINE1, UI(WIN_INSTALL_START_HINT));
+        SetDlgItemTextW(dlg, IDC_SETUP_LINE2, UI(WIN_INSTALL_DELETE_HINT));
+        SetDlgItemTextW(dlg, IDC_DESKTOP_LINK_LABEL, UI(WIN_DESKTOP_SHORTCUT));
+        SetDlgItemTextW(dlg, IDC_DESKTOP_LINK, UI(WIN_DESKTOP_SHORTCUT));
+        SetDlgItemTextW(dlg, IDC_SIGN_IN_LABEL, UI(WIN_LAUNCH_AT_SIGN_IN));
+        SetDlgItemTextW(dlg, IDC_AUTOSTART, UI(WIN_LAUNCH_AT_SIGN_IN));
+        if (GetDlgItem(dlg, IDC_LAUNCH)) {
+            SetDlgItemTextW(dlg, IDC_LAUNCH_LABEL, UI(WIN_LAUNCH_AFTER_INSTALL));
+            SetDlgItemTextW(dlg, IDC_LAUNCH, UI(WIN_LAUNCH_AFTER_INSTALL));
         }
+        SetDlgItemTextW(dlg, IDCANCEL, UI(WIN_SKIP_INSTALL));
+        SetDlgItemTextW(dlg, IDOK, UI(WIN_INSTALL));
         CheckDlgButton(dlg, IDC_AUTOSTART, BST_CHECKED);
     }
     if (msg == WM_COMMAND && HIWORD(wp) == STN_CLICKED && (LOWORD(wp) == IDC_DESKTOP_LINK_LABEL || LOWORD(wp) == IDC_SIGN_IN_LABEL)) {
@@ -97,14 +96,12 @@ INT_PTR CALLBACK updateProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) {
         SetDlgItemTextW(dlg, IDC_CURRENT_VERSION, (const WCHAR *)lp);
         SetDlgItemTextW(dlg, IDC_NEW_VERSION, L"" TICAP_VERSION);
-        if (useEnglish) {
-            SetDlgItemTextW(dlg, IDC_SETUP_TITLE, L"TiCap update available");
-            SetDlgItemTextW(dlg, IDC_SETUP_LINE1, L"Current version");
-            SetDlgItemTextW(dlg, IDC_SETUP_LINE2, L"New version");
-            SetDlgItemTextW(dlg, IDC_UPDATE_NOTICE, L"All personal settings will be kept.");
-            SetDlgItemTextW(dlg, IDCANCEL, L"Not now");
-            SetDlgItemTextW(dlg, IDOK, L"Update now");
-        }
+        SetDlgItemTextW(dlg, IDC_SETUP_TITLE, UI(WIN_UPDATE_AVAILABLE));
+        SetDlgItemTextW(dlg, IDC_SETUP_LINE1, UI(WIN_CURRENT_VERSION));
+        SetDlgItemTextW(dlg, IDC_SETUP_LINE2, UI(WIN_NEW_VERSION));
+        SetDlgItemTextW(dlg, IDC_UPDATE_NOTICE, UI(WIN_UPDATE_KEEP_SETTINGS));
+        SetDlgItemTextW(dlg, IDCANCEL, UI(WIN_SKIP_UPDATE));
+        SetDlgItemTextW(dlg, IDOK, UI(WIN_UPDATE_NOW));
     }
     if (msg == WM_COMMAND && LOWORD(wp) == IDOK) {
         EndDialog(dlg, IDOK);

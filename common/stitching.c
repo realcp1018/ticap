@@ -34,8 +34,36 @@ int scrollStable(ScrollImage *image, const uint32_t *frame) {
 // Traverse the native pixels along a candidate direction without rotating either frame.
 typedef struct {
     const uint32_t *last, *next;
-    int span, across, along;
+    int span, across, along, length;
 } Scan;
+
+// Compare a pair of rows or columns, ignoring the same side margins as the edge matcher.
+static int differentLine(const Scan *scan, const uint32_t *a, const uint32_t *b, int step) {
+    int w = scan->span;
+    for (int col = w / 40; col < w - w / 40; col += step) {
+        int x = col * scan->across;
+        if (different(a[x], b[x]))
+            return 1;
+    }
+    return 0;
+}
+
+// Find the longest run of identical rows or columns in a frame.
+static int blankBand(const Scan *scan, const uint32_t *frame, int *start, int *end) {
+    int first = 0;
+    *start = *end = 0;
+    for (int y = 1; y <= scan->length; ++y) {
+        if (y < scan->length && !differentLine(scan, frame + first * scan->along,
+                                              frame + y * scan->along, scan->span / 400 + 1))
+            continue;
+        if (y - first > *end - *start) {
+            *start = first;
+            *end = y;
+        }
+        first = y;
+    }
+    return *end - *start;
+}
 
 // Score moving edges across the overlap. Blank pixels and stationary columns cannot vote.
 static int overlapScore(const Scan *scan, int first, int end,
@@ -72,10 +100,10 @@ static int overlapScore(const Scan *scan, int first, int end,
 }
 
 // Find a unique displacement and a seam inside the moving content.
-static int findOverlap(const ScrollImage *image, const uint32_t *frame, int direction, int *cut) {
+static int findOverlap(const ScrollImage *image, const uint32_t *frame, int direction, int *cut, int *blank) {
     int horizontal = direction == SCROLL_LEFT || direction == SCROLL_RIGHT;
     int w = horizontal ? image->height : image->width, h = horizontal ? image->width : image->height;
-    Scan scan = {image->last, frame, w, horizontal ? image->width : 1, horizontal ? 1 : image->width};
+    Scan scan = {image->last, frame, w, horizontal ? image->width : 1, horizontal ? 1 : image->width, h};
     if (direction == SCROLL_UP || direction == SCROLL_LEFT) {
         scan.last += (h - 1) * scan.along;
         scan.next += (h - 1) * scan.along;
@@ -84,14 +112,11 @@ static int findOverlap(const ScrollImage *image, const uint32_t *frame, int dire
     int first = h, end = 0;
     int stepX = w / 80 + 1;
     for (int y = 0; y < h; ++y) {
-        for (int x = w / 40; x < w - w / 40; x += stepX) {
-            int offset = y * scan.along + x * scan.across;
-            if (different(scan.last[offset], scan.next[offset])) {
-                if (first == h)
-                    first = y;
-                end = y + 1;
-                break;
-            }
+        int offset = y * scan.along;
+        if (differentLine(&scan, scan.last + offset, scan.next + offset, stepX)) {
+            if (first == h)
+                first = y;
+            end = y + 1;
         }
     }
     if (!end)
@@ -107,8 +132,30 @@ static int findOverlap(const ScrollImage *image, const uint32_t *frame, int dire
         } else if (score > second)
             second = score;
     }
-    if (best < 780 || best - second < 90 ||
-        overlapScore(&scan, first + 1, end, shift, w / 400 + 1, 1) < 780)
+    if (!best && blank) {
+        int oldStart, oldEnd, newStart, newEnd;
+        int before = blankBand(&scan, scan.last, &oldStart, &oldEnd);
+        int after = blankBand(&scan, scan.next, &newStart, &newEnd);
+        if (before < overlap && after < overlap)
+            return -1;
+        // A clipped edge moves less. Align the other edge to keep only the longest visible gap.
+        shift = oldStart - newStart;
+        if (shift < oldEnd - newEnd)
+            shift = oldEnd - newEnd;
+        if (first > newStart)
+            first = newStart;
+        if (end < oldEnd)
+            end = oldEnd;
+        if (shift <= 0 || end - first - shift < overlap)
+            return -1;
+        for (int y = first; y < end - shift; ++y) {
+            const uint32_t *old = scan.last + (y + shift) * scan.along;
+            if (differentLine(&scan, old, scan.next + y * scan.along, w / 400 + 1))
+                return -1;
+        }
+        *blank = 1;
+    } else if (best < 780 || best - second < 90 ||
+               overlapScore(&scan, first + 1, end, shift, w / 400 + 1, 1) < 780)
         return -1;
     if (!cut)
         return shift;
@@ -134,13 +181,16 @@ int scrollAppend(ScrollImage *image, const uint32_t *frame) {
         static const int opposite[] = {SCROLL_UNSET, SCROLL_UP, SCROLL_DOWN, SCROLL_LEFT, SCROLL_RIGHT};
         int cut = 0, shift = 0, direction = image->direction;
         if (direction) {
-            shift = findOverlap(image, frame, direction, &cut);
+            int blank = 0;
+            shift = findOverlap(image, frame, direction, &cut, &blank);
             // A match behind the last viewport changes the advice, never the stitched image.
-            if (shift < 0 && findOverlap(image, frame, opposite[direction], NULL) > 0)
+            if ((shift < 0 || blank) && findOverlap(image, frame, opposite[direction], NULL, NULL) > 0) {
                 image->recoveryDirection = direction;
+                shift = -1;
+            }
         } else {
             for (int d = SCROLL_DOWN; d <= SCROLL_LEFT; ++d) {
-                int seam, match = findOverlap(image, frame, d, &seam);
+                int seam, match = findOverlap(image, frame, d, &seam, NULL);
                 if (match > 0) {
                     if (shift > 0 || d == image->rollbackDirection) {
                         if (d == image->rollbackDirection)

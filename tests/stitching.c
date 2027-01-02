@@ -32,14 +32,14 @@ static int indexAt(int x, int y, int length, int direction) {
     return direction == SCROLL_LEFT || direction == SCROLL_RIGHT ? x * length + y : y * W + x;
 }
 
-// Compare every output pixel after unequal steps, including a tiny final movement.
-static void checkPage(int fixed, int direction) {
+// Compare every output pixel after each movement, including repeated frames.
+static void checkPage(int fixed, int direction, const int offsets[6], int extra) {
     int horizontal = direction == SCROLL_LEFT || direction == SCROLL_RIGHT;
     ScrollImage image = {.width = horizontal ? H : W, .height = horizontal ? W : H};
     static uint32_t frame[W * H];
-    int offsets[] = {0, 67, 193, 254, 387, 393};
+    int bottom = fixed ? BOTTOM : 0, gapEnd = offsets[3] + H - bottom;
     for (int i = 0; i < 6; ++i) {
-        viewport(offsets[i], fixed);
+        viewport(offsets[i] + (i > 3 ? extra : 0), fixed);
         for (int y = 0; y < H; ++y)
             for (int x = 0; x < W; ++x)
                 frame[indexAt(x, y, H, direction)] = view[y * W + x];
@@ -49,7 +49,7 @@ static void checkPage(int fixed, int direction) {
         CHECK(image.rows == (horizontal ? W : length) && image.columns == (horizontal ? length : W));
         scrollRender(&image, output, image.columns, image.rows);
         for (int y = 0; y < length; ++y) {
-            int row = fixed && y >= length - BOTTOM ? LENGTH - length + y : y;
+            int row = y >= length - bottom ? LENGTH - length + y : y + (y >= gapEnd ? extra : 0);
             for (int x = 0; x < W; ++x)
                 CHECK(page[row * W + x] == output[indexAt(x, y, length, direction)]);
         }
@@ -58,7 +58,7 @@ static void checkPage(int fixed, int direction) {
             // Jump past the overlap, then go too far in the other direction.
             const int opposite[] = {SCROLL_UNSET, SCROLL_UP, SCROLL_DOWN, SCROLL_LEFT, SCROLL_RIGHT};
             for (int j = 0; j < 2; ++j) {
-                viewport(j ? 67 : 840, fixed);
+                viewport(j ? offsets[1] : 840, fixed);
                 for (int y = 0; y < H; ++y)
                     for (int x = 0; x < W; ++x)
                         frame[indexAt(x, y, H, direction)] = view[y * W + x];
@@ -70,7 +70,7 @@ static void checkPage(int fixed, int direction) {
     }
     if (direction == SCROLL_DOWN) {
         viewport(840, fixed);
-        CHECK(scrollAppend(&image, view) == SCROLL_UNCLEAR && image.rows == 633);
+        CHECK(scrollAppend(&image, view) == SCROLL_UNCLEAR && image.rows == offsets[5] + H);
     }
     uint32_t preview[80 * 211];
     int width = image.columns / (horizontal ? 3 : 4), height = image.rows / (horizontal ? 4 : 3);
@@ -121,10 +121,27 @@ int main(void) {
     makePage();
     checkRollback(SCROLL_DOWN);
     checkRollback(SCROLL_UP);
+    const int steps[] = {0, 67, 193, 254, 387, 393};
     for (int d = SCROLL_DOWN; d <= SCROLL_LEFT; ++d) {
-        checkPage(0, d);
-        checkPage(1, d);
+        checkPage(0, d, steps, 0);
+        checkPage(1, d, steps, 0);
     }
+    const int gap[] = {0, 67, 134, 191, 193, 318};
+    // Preserve the exact spacing when both ends still fit in the viewport.
+    for (int i = gap[3] * W; i < (gap[3] + H / 2) * W; ++i)
+        page[i] = 0xf8fafc;
+    checkPage(0, SCROLL_DOWN, gap, 0);
+    // Keep one blank viewport, then pick up the first two rows after the extra space.
+    const int extra = 294;
+    for (int fixed = 0; fixed <= 1; ++fixed) {
+        makePage();
+        int first = gap[3] + (fixed ? TOP : 0), end = gap[3] + H - (fixed ? BOTTOM : 0);
+        for (int i = first * W; i < (end + extra) * W; ++i)
+            page[i] = 0xf8fafc;
+        for (int d = SCROLL_DOWN; d <= SCROLL_LEFT; ++d)
+            checkPage(fixed, d, gap, extra);
+    }
+    makePage();
     ScrollImage image = {.width = W, .height = H};
     viewport(0, 0);
     CHECK(!scrollStable(&image, view) && scrollStable(&image, view));

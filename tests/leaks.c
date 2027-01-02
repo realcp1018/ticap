@@ -12,6 +12,7 @@
 void testEditor(int command);
 void testScrolling(BOOL copy);
 void checkVideo(const WCHAR *path);
+void testRecordingAudio(const WCHAR *folder);
 HWND recordingWindow;
 BOOL failCapture;
 static BOOL cancel, disconnect, decode;
@@ -20,6 +21,9 @@ static WCHAR folder[MAX_PATH];
 // Keep test recordings out of the user's video folder.
 const WCHAR *recordingFolder(void) { return folder; }
 
+// Keep regression runs independent of the user's audio devices.
+BOOL recordAudioEnabled(void) { return FALSE; }
+
 // Leave the clipboard untouched even on successful recordings.
 BOOL copyVideoEnabled(void) { return FALSE; }
 
@@ -27,10 +31,8 @@ BOOL copyVideoEnabled(void) { return FALSE; }
 void updateTray(BOOL active) { (void)active; }
 
 // Do not draw recording controls on the desktop.
-void showRecordBar(HWND owner, RECT area, HANDLE stop, DWORD start) {
-    (void)owner;
-    (void)area;
-    (void)stop;
+void showRecordBar(Recording *job, DWORD start) {
+    (void)job;
     (void)start;
 }
 
@@ -115,6 +117,8 @@ static void recordOnce(HWND owner) {
             handleRecordingMessage(owner, msg.message, msg.wParam, msg.lParam);
         }
     }
+    if (decode && !disconnect && !failCapture)
+        testRecordingAudio(folder);
     CHECK(RemoveDirectoryW(folder));
     // RECORD_DONE can precede release of the worker's USER objects at thread exit.
     DWORD wait = WaitForSingleObject(worker, 3000);

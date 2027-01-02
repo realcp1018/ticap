@@ -51,6 +51,9 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
+    case RECORD_AUDIO_ERROR:
+        showTrayNotice(L"TiCap", wp ? UI(AUDIO_MIC_UNAVAILABLE) : lp ? UI(AUDIO_SYSTEM_UNAVAILABLE) : UI(AUDIO_UNAVAILABLE));
+        return 0;
     case RECORD_START:
     case RECORD_READY:
     case RECORD_DONE:

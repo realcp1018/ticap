@@ -5,6 +5,7 @@
 @interface TCControls ()
 @property(strong) NSPanel *toolbar, *timerBar, *toast;
 @property(strong) NSTextField *elapsed;
+@property(weak) NSButton *audioButton;
 @property(strong) NSTimer *timer;
 @property(strong) NSMutableArray<NSPanel *> *borders;
 @property NSTimeInterval start;
@@ -84,6 +85,17 @@
     [self.timerBar orderFrontRegardless];
 }
 
+// Keep the speaker symbol and its action label in sync.
+- (void)setAudioEnabled:(BOOL)enabled {
+    _audioEnabled = enabled;
+    if (!self.audioButton)
+        return;
+    NSString *symbol = enabled ? @"speaker.wave.3" : @"speaker.xmark";
+    NSString *label = enabled ? UI(MAC_MUTE_RECORDING) : UI(RECORD_AUDIO);
+    self.audioButton.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
+    [self.audioButton setAccessibilityLabel:label];
+}
+
 // Replace only the buttons while the recording and elapsed time keep running.
 - (void)showTimerActions:(NSButton *)sender {
     BOOL confirming = sender.image != nil;
@@ -104,7 +116,7 @@
                 NSForegroundColorAttributeName:TCColor(i ? 0xFF9892 : BAR_TEXT)}];
             if (i)
                 b.layer.backgroundColor = TCColor(BAR_DANGER).CGColor;
-            [b.widthAnchor constraintEqualToConstant:79].active = YES;
+            [b.widthAnchor constraintEqualToConstant:98].active = YES;
             [b.heightAnchor constraintEqualToConstant:28].active = YES;
             [row addArrangedSubview:b];
         }
@@ -124,6 +136,10 @@
     [lamp.layer addAnimation:pulse forKey:@"pulse"];
     [row addArrangedSubview:lamp];
     [row addArrangedSubview:self.elapsed];
+    NSButton *audio = TCButton(@"speaker", UI(RECORD_AUDIO), self, @selector(press:), TCToggleAudio);
+    [row addArrangedSubview:audio];
+    self.audioButton = audio;
+    self.audioEnabled = _audioEnabled;
     NSButton *stop = TCButton(@"stop.fill", UI(MAC_STOP_AND_SAVE), self, @selector(press:), TCRecord);
     stop.contentTintColor = TCColor(BAR_RED);
     [row addArrangedSubview:stop];

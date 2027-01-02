@@ -13,6 +13,11 @@ NSURL *TCMovieFolder(void) {
     return folder;
 }
 
+// Read the initial audio state without persisting changes from the recording bar.
+BOOL TCRecordAudio(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"RecordAudio"];
+}
+
 // Copy a file URL by default, never the video contents.
 BOOL TCCopyMovies(void) {
     return ![NSUserDefaults.standardUserDefaults boolForKey:@"SkipMovieClipboard"];
@@ -65,6 +70,11 @@ NSInteger TCCleanupDays(void) {
             self->_folder.stringValue = picker.URL.path;
         }
     }];
+}
+
+// Apply the sound preference to future recordings.
+- (void)recordAudio:(NSButton *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.state == NSControlStateValueOn forKey:@"RecordAudio"];
 }
 
 // Toggle video clipboard delivery independently from screenshots.
@@ -147,7 +157,7 @@ NSInteger TCCleanupDays(void) {
 - (void)show {
     [NSApp activate];
     if (!_window) {
-        _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 430, 342)
+        _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 430, 370)
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
             backing:NSBackingStoreBuffered defer:NO];
         _window.title = [NSString stringWithFormat:@"TiCap %@ · %@", TCVersion(), UI(SETTINGS)];
@@ -169,6 +179,9 @@ NSInteger TCCleanupDays(void) {
         NSButton *reset = [NSButton buttonWithTitle:UI(RESET) target:self action:@selector(chooseFolder:)];
         reset.tag = 1;
         [stack addArrangedSubview:[NSStackView stackViewWithViews:@[choose, reset]]];
+        NSButton *audio = [NSButton checkboxWithTitle:UI(RECORD_AUDIO) target:self action:@selector(recordAudio:)];
+        audio.state = TCRecordAudio();
+        [stack addArrangedSubview:audio];
         NSButton *copy = [NSButton checkboxWithTitle:UI(MAC_COPY_RECORDING)
             target:self action:@selector(copyMovies:)];
         copy.state = TCCopyMovies();

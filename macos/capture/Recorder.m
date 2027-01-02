@@ -3,6 +3,7 @@
 #import "RecordingFiles.h"
 #import "TiCap.h"
 #include "../../common/recording.h"
+#include "../../common/recording_audio.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreImage/CoreImage.h>
 #import <QuartzCore/QuartzCore.h>
@@ -37,17 +38,25 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
 @implementation TCFeed
 @end
 
-@interface TCRecorder () <SCStreamDelegate, SCStreamOutput>
+@interface TCRecorder () <SCStreamDelegate, SCStreamOutput, AVCaptureAudioDataOutputSampleBufferDelegate>
+// The main thread advances this on each click, including a quick mute and unmute.
+@property(atomic) NSUInteger audioRequest;
 @end
 
 @implementation TCRecorder {
     NSRect _area;
     NSDictionary *_layout;
-    dispatch_queue_t _queue;
+    dispatch_queue_t _queue, _micQueue;
     dispatch_source_t _timer;
     NSMutableArray<TCFeed *> *_feeds;
     AVAssetWriter *_writer;
     AVAssetWriterInput *_input;
+    AVAssetWriterInput *_audioInput;
+    SCStreamConfiguration *_audioConfig;
+    AVCaptureSession *_microphone;
+    CMAudioFormatDescriptionRef _pcm;
+    RecordingMix _mix;
+    BOOL _audioEnabled, _waitingForMic, _waitingForSystem;
     AVAssetWriterInputPixelBufferAdaptor *_buffers;
     CIContext *_context;
     CGSize _size;
@@ -82,20 +91,192 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
     });
 }
 
+// Keep a working source if the other is unavailable and report the actual state.
+- (void)checkAudio:(NSUInteger)request {
+    if (_closing || !_audioEnabled || _waitingForMic || _waitingForSystem || request != self.audioRequest)
+        return;
+    BOOL system = _audioConfig.capturesAudio, mic = _microphone.running;
+    if (system && mic)
+        return;
+    _audioEnabled = system || mic;
+    NSString *message = system ? UI(AUDIO_MIC_UNAVAILABLE) : mic ? UI(AUDIO_SYSTEM_UNAVAILABLE) : UI(AUDIO_UNAVAILABLE);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.stopping && request == self.audioRequest && self.audioIssue)
+            self.audioIssue(message, system || mic);
+    });
+}
+
+// Detach old samples immediately and serialize blocking device operations away from video.
+- (void)updateMicrophone:(NSUInteger)request {
+    if (!_closing && request != self.audioRequest)
+        return;
+    AVCaptureSession *previous = _microphone;
+    _microphone = nil;
+    if (previous)
+        dispatch_async(_micQueue, ^{ [previous stopRunning]; });
+    _waitingForMic = !_closing && _audioEnabled;
+    if (!_waitingForMic)
+        return;
+    AVAuthorizationStatus permission = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    if (permission == AVAuthorizationStatusNotDetermined) {
+        __weak TCRecorder *weakSelf = self;
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
+            TCRecorder *recorder = weakSelf;
+            if (!recorder)
+                return;
+            dispatch_async(recorder->_queue, ^{
+                if (recorder->_closing || request != recorder.audioRequest)
+                    return;
+                if (granted)
+                    [recorder updateMicrophone:request];
+                else {
+                    recorder->_waitingForMic = NO;
+                    [recorder checkAudio:request];
+                }
+            });
+        }];
+        return;
+    }
+    if (permission != AVAuthorizationStatusAuthorized) {
+        _waitingForMic = NO;
+        [self checkAudio:request];
+        return;
+    }
+    if (!_micQueue)
+        _micQueue = dispatch_queue_create("app.ticap.microphone", DISPATCH_QUEUE_SERIAL);
+    AVCaptureSession *session = [AVCaptureSession new];
+    _microphone = session;
+    dispatch_async(_micQueue, ^{
+        if (request != self.audioRequest)
+            return;
+        AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
+        AVCaptureDeviceInput *input = device ? [AVCaptureDeviceInput deviceInputWithDevice:device error:nil] : nil;
+        if (input && [session canAddInput:input]) {
+            [session addInput:input];
+            AVCaptureAudioDataOutput *output = [AVCaptureAudioDataOutput new];
+            output.audioSettings = @{AVFormatIDKey:@(kAudioFormatLinearPCM), AVSampleRateKey:@(AUDIO_RATE),
+                AVNumberOfChannelsKey:@1, AVLinearPCMBitDepthKey:@32, AVLinearPCMIsFloatKey:@YES};
+            if ([session canAddOutput:output] && request == self.audioRequest) {
+                [output setSampleBufferDelegate:self queue:self->_queue];
+                [session addOutput:output];
+                [session startRunning];
+            }
+        }
+        dispatch_async(self->_queue, ^{
+            if (session != self->_microphone)
+                return;
+            self->_waitingForMic = NO;
+            [self checkAudio:request];
+        });
+    });
+}
+
+// Switch only the current recording, leaving the saved preference alone.
+- (void)setAudioEnabled:(BOOL)enabled {
+    NSUInteger request = ++self.audioRequest;
+    dispatch_async(_queue, ^{
+        if (self->_closing || request != self.audioRequest)
+            return;
+        self->_audioEnabled = enabled;
+        SCStreamConfiguration *config = self->_audioConfig;
+        self->_waitingForSystem = enabled && config != nil;
+        if (config) {
+            config.capturesAudio = enabled;
+            [self->_feeds.firstObject.stream updateConfiguration:config completionHandler:^(NSError *error) {
+                dispatch_async(self->_queue, ^{
+                    if (self->_closing || request != self.audioRequest)
+                        return;
+                    self->_waitingForSystem = NO;
+                    if (error)
+                        config.capturesAudio = NO;
+                    [self checkAudio:request];
+                });
+            }];
+        }
+        [self updateMicrophone:request];
+    });
+}
+
+// Mix the float buffers from both capture APIs relative to the first video frame.
+- (void)mixAudio:(CMSampleBufferRef)sample clock:(CMClockRef)clock {
+    if (!_audioEnabled || !_timer || _closing)
+        return;
+    CMTime time = CMSampleBufferGetPresentationTimeStamp(sample);
+    if (clock)
+        time = CMSyncConvertTime(time, clock, CMClockGetHostTimeClock());
+    const AudioStreamBasicDescription *format =
+        CMAudioFormatDescriptionGetStreamBasicDescription(CMSampleBufferGetFormatDescription(sample));
+    if (!CMTIME_IS_NUMERIC(time) || !format || format->mSampleRate != AUDIO_RATE ||
+        !(format->mFormatFlags & kAudioFormatFlagIsFloat) || format->mBitsPerChannel != 32)
+        return;
+    struct { UInt32 count; AudioBuffer buffers[2]; } list = {0};
+    CMBlockBufferRef block = NULL;
+    if (CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sample, NULL, (AudioBufferList *)&list,
+            sizeof(list), NULL, NULL, 0, &block) != noErr)
+        return;
+    float *left = list.buffers[0].mData;
+    int stride = list.buffers[0].mNumberChannels;
+    float *right = list.count == 2 ? list.buffers[1].mData : stride == 2 ? left + 1 : left;
+    int64_t first = llround((CMTimeGetSeconds(time) - _startTime) * AUDIO_RATE);
+    mixRecordingAudio(&_mix, first, (int)CMSampleBufferGetNumSamples(sample), left, right, stride);
+    CFRelease(block);
+}
+
+// Ignore callbacks from a microphone that was muted or replaced.
+- (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sample
+        fromConnection:(AVCaptureConnection *)connection {
+    if (!_waitingForMic && output == _microphone.outputs.firstObject)
+        [self mixAudio:sample clock:_microphone.synchronizationClock];
+}
+
+// Hand the writer an owned PCM buffer and keep exact sample times across mute intervals.
+- (BOOL)writeAudioUntil:(int64_t)end {
+    while (_mix.written < end && _audioInput.readyForMoreMediaData) {
+        int frames = recordingAudioBlock(&_mix, end);
+        int16_t (*pcm)[2] = _mix.pcm + _mix.written % AUDIO_CAPACITY;
+        size_t length = frames * sizeof(*pcm);
+        CMBlockBufferRef data = NULL;
+        if (CMBlockBufferCreateWithMemoryBlock(NULL, NULL, length, NULL, NULL, 0, length,
+                kCMBlockBufferAssureMemoryNowFlag, &data) != noErr)
+            return NO;
+        CMSampleBufferRef sample = NULL;
+        BOOL ok = CMBlockBufferReplaceDataBytes(pcm, data, 0, length) == noErr &&
+            CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, data, _pcm, frames,
+                CMTimeMake(_mix.written, AUDIO_RATE), NULL, &sample) == noErr &&
+            [_audioInput appendSampleBuffer:sample];
+        if (sample)
+            CFRelease(sample);
+        CFRelease(data);
+        if (!ok)
+            return NO;
+        memset(pcm, 0, length);
+        _mix.written += frames;
+    }
+    return YES;
+}
+
 // Serialize shutdown with frame submission, including a stop during startup.
 - (void)finish:(NSError *)problem {
     if (_closing)
         return;
     _closing = YES;
+    CMTime end = CMTimeMakeWithSeconds(MAX(CACurrentMediaTime() - _startTime, 1.0 / RECORDING_FPS), AUDIO_RATE);
     if (_timer) {
         dispatch_source_cancel(_timer);
         _timer = nil;
     }
+    [self updateMicrophone:self.audioRequest];
+    if (_audioConfig)
+        [_feeds.firstObject.stream removeStreamOutput:self type:SCStreamOutputTypeAudio error:nil];
     for (TCFeed *feed in _feeds) {
         [feed.stream removeStreamOutput:self type:SCStreamOutputTypeScreen error:nil];
         [feed.stream stopCaptureWithCompletionHandler:nil];
     }
     [_feeds removeAllObjects];
+    if (_hasFrames && _writer.status == AVAssetWriterStatusWriting && ![self writeAudioUntil:end.value])
+        problem = problem ?: TCError(UI(MAC_ENCODING_FAILED));
+    if (_pcm)
+        CFRelease(_pcm);
     if (!_hasFrames || _writer.status != AVAssetWriterStatusWriting) {
         NSError *error = problem ?: _writer.error;
         if (_writer.status == AVAssetWriterStatusWriting)
@@ -103,9 +284,9 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
         [self deliver:error];
         return;
     }
-    CMTime end = CMTimeMakeWithSeconds(MAX(CACurrentMediaTime() - _startTime, 1.0 / RECORDING_FPS), 600);
     [_writer endSessionAtSourceTime:end];
     [_input markAsFinished];
+    [_audioInput markAsFinished];
     [_writer finishWritingWithCompletionHandler:^{ [self deliver:self->_writer.error ?: problem]; }];
 }
 
@@ -115,6 +296,10 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
         return;
     if (_writer.status != AVAssetWriterStatusWriting) {
         [self finish:_writer.error];
+        return;
+    }
+    if (![self writeAudioUntil:(int64_t)((CACurrentMediaTime() - _startTime) * AUDIO_RATE) - AUDIO_DELAY]) {
+        [self finish:_writer.error ?: TCError(UI(MAC_ENCODING_FAILED))];
         return;
     }
     if (!_input.readyForMoreMediaData)
@@ -147,7 +332,13 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
 
 // Retain only the latest complete buffer per stream, including on a static desktop.
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
-    if (_closing || type != SCStreamOutputTypeScreen || !CMSampleBufferIsValid(sample))
+    if (_closing || !CMSampleBufferIsValid(sample))
+        return;
+    if (type == SCStreamOutputTypeAudio) {
+        [self mixAudio:sample clock:NULL];
+        return;
+    }
+    if (type != SCStreamOutputTypeScreen)
         return;
     NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
     NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
@@ -204,6 +395,16 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
     if (![_writer canAddInput:_input])
         return NO;
     [_writer addInput:_input];
+    NSDictionary *audio = @{AVFormatIDKey:@(kAudioFormatMPEG4AAC), AVSampleRateKey:@(AUDIO_RATE),
+        AVNumberOfChannelsKey:@2, AVEncoderBitRateKey:@128000};
+    _audioInput = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:audio];
+    _audioInput.expectsMediaDataInRealTime = YES;
+    AudioStreamBasicDescription pcm = {AUDIO_RATE, kAudioFormatLinearPCM,
+        kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 4, 1, 4, 2, 16, 0};
+    if (![_writer canAddInput:_audioInput] ||
+        CMAudioFormatDescriptionCreate(NULL, &pcm, 0, NULL, 0, NULL, NULL, &_pcm) != noErr)
+        return NO;
+    [_writer addInput:_audioInput];
     NSDictionary *attributes = @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
         (id)kCVPixelBufferWidthKey:@((int)_size.width), (id)kCVPixelBufferHeightKey:@((int)_size.height),
         (id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
@@ -232,7 +433,10 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
     config.height = MAX(2, (int)h);
     config.minimumFrameInterval = CMTimeMake(1, RECORDING_FPS);
     config.showsCursor = YES;
-    config.capturesAudio = NO;
+    // Capture the system mix once, even if the selection spans several displays.
+    config.capturesAudio = !_feeds.count && _audioEnabled;
+    config.sampleRate = AUDIO_RATE;
+    config.channelCount = 2;
     config.scalesToFit = YES;
     config.preservesAspectRatio = NO;
     config.queueDepth = 3;
@@ -242,13 +446,17 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
     feed.stream = [[SCStream alloc] initWithFilter:display.filter configuration:config delegate:self];
     if (![feed.stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:_queue error:error])
         return NO;
+    if (!_feeds.count && [feed.stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:_queue error:nil])
+        _audioConfig = config;
     [_feeds addObject:feed];
     return YES;
 }
 
 // Compose all selected displays into one MP4, limited to 1080p like Windows.
-- (void)start:(NSArray<TCDisplay *> *)displays area:(NSRect)area folder:(NSURL *)folder {
+- (void)start:(NSArray<TCDisplay *> *)displays area:(NSRect)area folder:(NSURL *)folder audio:(BOOL)audio {
     _area = area;
+    _audioEnabled = audio;
+    NSUInteger request = self.audioRequest;
     _layout = recordingDisplays(area);
     _size = TCRecordingSize(displays, area);
     _queue = dispatch_queue_create("app.ticap.recording", DISPATCH_QUEUE_SERIAL);
@@ -265,6 +473,8 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
                 return;
             }
         }
+        if (audio)
+            [self updateMicrophone:request];
         for (TCFeed *feed in self->_feeds) {
             [feed.stream startCaptureWithCompletionHandler:^(NSError *problem) {
                 dispatch_async(self->_queue, ^{
@@ -289,6 +499,7 @@ CGSize TCRecordingSize(NSArray<TCDisplay *> *displays, NSRect area) {
     if (_stopping)
         return;
     _stopping = YES;
+    self.audioRequest++;
     dispatch_async(_queue, ^{ [self finish:nil]; });
 }
 

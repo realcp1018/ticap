@@ -94,13 +94,12 @@ void refreshTrayTip(BOOL active) {
     Shell_NotifyIconW(NIM_MODIFY, &tray);
 }
 
-// Show the saved file location when clipboard access failed.
-void notifyCopyFailure(const WCHAR *path, BOOL displayChanged) {
+// Report recording issues without interrupting the active window or playing a sound.
+void showTrayNotice(const WCHAR *title, const WCHAR *message) {
     tray.uFlags |= NIF_INFO;
     tray.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
-    lstrcpynW(tray.szInfoTitle, displayChanged ? UI(DISPLAY_CHANGED_COPY_FAILED) : UI(RECORDING_COPY_FAILED),
-              ARRAYSIZE(tray.szInfoTitle));
-    lstrcpynW(tray.szInfo, path, ARRAYSIZE(tray.szInfo));
+    lstrcpynW(tray.szInfoTitle, title, ARRAYSIZE(tray.szInfoTitle));
+    lstrcpynW(tray.szInfo, message, ARRAYSIZE(tray.szInfo));
     Shell_NotifyIconW(NIM_MODIFY, &tray);
     tray.uFlags &= ~NIF_INFO;
 }

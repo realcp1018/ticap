@@ -4,6 +4,7 @@
 @class TCHotkeys;
 
 NSURL *TCMovieFolder(void);
+BOOL TCRecordAudio(void);
 BOOL TCCopyMovies(void);
 NSInteger TCCleanupDays(void);
 

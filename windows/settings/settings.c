@@ -19,6 +19,7 @@ static HWND settings;
 static HWND shortcutTip;
 static HWND hintField;
 static BOOL awaitingKey;
+static DWORD recordAudio;
 static DWORD copyVideo = 1;
 static DWORD cleanOnStartup;
 static DWORD cleanupDays = 7;
@@ -124,7 +125,8 @@ static void applyShortcut(HWND field, WORD key) {
 static void navigateSettings(UINT_PTR id, UINT key) {
     static const int rows[][2] = {
         {IDC_KEY_SCREENSHOT, 0}, {IDC_KEY_RECORD, 0}, {IDC_KEY_TOGGLE, 0}, {IDC_DEFAULT_FOLDER, IDC_PICK_FOLDER},
-        {IDC_COPY_VIDEO, 0}, {IDC_CLEAN_RECORDINGS, IDC_CLEANUP_DAYS}, {IDC_AUTOSTART, 0}, {IDC_INSTALL_APP, 0}
+        {IDC_RECORD_AUDIO, 0}, {IDC_COPY_VIDEO, 0}, {IDC_CLEAN_RECORDINGS, IDC_CLEANUP_DAYS},
+        {IDC_AUTOSTART, 0}, {IDC_INSTALL_APP, 0}
     };
     const int count = ARRAYSIZE(rows) - (installed ? 1 : 0);
     for (int i = 0; i < count; ++i) {
@@ -450,6 +452,8 @@ void refreshSettingsLanguage(void) {
     SetDlgItemTextW(settings, IDC_RECORDING_HEADING, UI(WIN_RECORDING));
     SetDlgItemTextW(settings, IDC_GENERAL_HEADING, UI(WIN_GENERAL));
     SetDlgItemTextW(settings, IDC_FOLDER_LABEL, UI(WIN_SAVE_FOLDER));
+    SetDlgItemTextW(settings, IDC_AUDIO_LABEL, UI(RECORD_AUDIO));
+    SetDlgItemTextW(settings, IDC_RECORD_AUDIO, UI(RECORD_AUDIO));
     SetDlgItemTextW(settings, IDC_COPY_LABEL, UI(WIN_COPY_RECORDING));
     SetDlgItemTextW(settings, IDC_AUTOSTART_LABEL, UI(WIN_LAUNCH_AT_SIGN_IN));
     SetDlgItemTextW(settings, IDC_COPY_VIDEO, UI(WIN_COPY_RECORDING));
@@ -477,6 +481,7 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         heading = CreateFontIndirectW(&lf);
         for (int i = IDC_SHORTCUTS_HEADING; i <= IDC_GENERAL_HEADING; ++i)
             SendDlgItemMessageW(dlg, i, WM_SETFONT, (WPARAM)heading, FALSE);
+        CheckDlgButton(dlg, IDC_RECORD_AUDIO, recordAudio ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dlg, IDC_COPY_VIDEO, copyVideo ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dlg, IDC_AUTOSTART, autoStartEnabled() ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dlg, IDC_CLEAN_RECORDINGS, cleanOnStartup ? BST_CHECKED : BST_UNCHECKED);
@@ -547,23 +552,23 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         SelectObject(dc, GetStockObject(DC_PEN));
         SelectObject(dc, GetStockObject(WHITE_BRUSH));
         SetDCPenColor(dc, RGB(222, 226, 232));
-        RECT groups[] = {{12,20,248,83}, {12,103,248,179}, {12,199,248,installed ? 222 : 243}};
+        RECT groups[] = {{12,20,248,83}, {12,103,248,202}, {12,222,248,installed ? 245 : 266}};
         for (int i = 0; i < ARRAYSIZE(groups); ++i) {
             RECT card = groups[i];
             MapDialogRect(dlg, &card);
             RoundRect(dc, card.left, card.top, card.right, card.bottom, r.right / 32, r.right / 32);
         }
         SetDCPenColor(dc, RGB(235, 237, 241));
-        int lines[] = {41, 62, 133, 156, 222};
+        int lines[] = {41, 62, 133, 156, 179, 245};
         for (int i = 0; i < ARRAYSIZE(lines); ++i) {
-            if (installed && lines[i] == 222)
+            if (installed && lines[i] == 245)
                 continue;
             RECT line = {22, lines[i], 238, lines[i]};
             MapDialogRect(dlg, &line);
             MoveToEx(dc, line.left, line.top, NULL);
             LineTo(dc, line.right, line.top);
         }
-        RECT box = {67, 161, 89, 174};
+        RECT box = {67, 184, 89, 197};
         MapDialogRect(dlg, &box);
         HWND edit = GetDlgItem(dlg, IDC_CLEANUP_DAYS);
         BOOL enabled = IsWindowEnabled(edit);
@@ -574,10 +579,15 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         RestoreDC(dc, saved);
         return TRUE;
     }
-    if (msg == WM_COMMAND && HIWORD(wp) == BN_CLICKED && (LOWORD(wp) == IDC_COPY_VIDEO || LOWORD(wp) == IDC_CLEAN_RECORDINGS)) {
-        int id = LOWORD(wp);
-        DWORD *value = id == IDC_COPY_VIDEO ? &copyVideo : &cleanOnStartup;
-        const WCHAR *name = id == IDC_COPY_VIDEO ? L"CopyVideo" : L"CleanOnStartup";
+    int id = msg == WM_COMMAND && HIWORD(wp) == BN_CLICKED ? LOWORD(wp) : 0;
+    DWORD *value = NULL;
+    const WCHAR *name = NULL;
+    switch (id) {
+    case IDC_RECORD_AUDIO: value = &recordAudio; name = L"RecordAudio"; break;
+    case IDC_COPY_VIDEO: value = &copyVideo; name = L"CopyVideo"; break;
+    case IDC_CLEAN_RECORDINGS: value = &cleanOnStartup; name = L"CleanOnStartup"; break;
+    }
+    if (value) {
         DWORD next = IsDlgButtonChecked(dlg, id) == BST_CHECKED;
         if (RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey, name, REG_DWORD, &next, sizeof(next)) != ERROR_SUCCESS) {
             CheckDlgButton(dlg, id, *value ? BST_CHECKED : BST_UNCHECKED);
@@ -591,13 +601,13 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return TRUE;
     }
-    if (msg == WM_COMMAND && LOWORD(wp) == IDC_AUTOSTART && HIWORD(wp) == BN_CLICKED) {
+    if (id == IDC_AUTOSTART) {
         if (!setAutoStart(IsDlgButtonChecked(dlg, IDC_AUTOSTART) == BST_CHECKED, NULL))
             MessageBoxW(dlg, UI(WIN_STARTUP_FAILED), L"TiCap", MB_ICONWARNING);
         CheckDlgButton(dlg, IDC_AUTOSTART, autoStartEnabled() ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
     }
-    if (msg == WM_COMMAND && LOWORD(wp) == IDC_INSTALL_APP && HIWORD(wp) == BN_CLICKED && !installed) {
+    if (id == IDC_INSTALL_APP && !installed) {
         if (recordingActive() || desktopSelectionActive()) {
             shortcutWarning(GetDlgItem(dlg, IDC_INSTALL_APP), UI(WIN_FINISH_CAPTURE));
             return TRUE;
@@ -615,7 +625,7 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         if (HIWORD(wp) == EN_KILLFOCUS)
             saveRetention(dlg);
         if (HIWORD(wp) == EN_SETFOCUS || HIWORD(wp) == EN_KILLFOCUS) {
-            RECT box = {67, 161, 89, 174};
+            RECT box = {67, 184, 89, 197};
             MapDialogRect(dlg, &box);
             InvalidateRect(dlg, &box, TRUE);
         }
@@ -645,6 +655,9 @@ void loadSettings(HWND hwnd, BOOL isInstalled) {
     DWORD bytes = sizeof(videoFolder);
     RegGetValueW(HKEY_CURRENT_USER, settingsKey, L"VideoFolder", RRF_RT_REG_SZ | RRF_ZEROONFAILURE,
                  NULL, videoFolder, &bytes);
+    bytes = sizeof(recordAudio);
+    RegGetValueW(HKEY_CURRENT_USER, settingsKey, L"RecordAudio", RRF_RT_REG_DWORD | RRF_ZEROONFAILURE,
+                 NULL, &recordAudio, &bytes);
     bytes = sizeof(copyVideo);
     if (RegGetValueW(HKEY_CURRENT_USER, settingsKey, L"CopyVideo", RRF_RT_REG_DWORD,
                      NULL, &copyVideo, &bytes) != ERROR_SUCCESS)
@@ -707,6 +720,11 @@ LRESULT handleHotkey(HWND hwnd, WPARAM key) {
 // Return the current folder for the next recording.
 const WCHAR *recordingFolder(void) {
     return videoFolder;
+}
+
+// Each recording starts with the saved sound preference.
+BOOL recordAudioEnabled(void) {
+    return recordAudio != 0;
 }
 
 // Read the copy preference at the time a recording finishes.

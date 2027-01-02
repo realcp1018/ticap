@@ -153,14 +153,19 @@
     for (TCDisplay *display in displays)
         display.image = nil;
     self.recorder = [TCRecorder new];
+    self.controls.audioEnabled = TCRecordAudio();
     TCUpdateStatusIcon(self.item.button, YES);
     __weak TCApp *weakSelf = self;
     self.recorder.started = ^{
         if (!weakSelf.recorder.stopping)
             [weakSelf.controls showRecording:area border:region];
     };
+    self.recorder.audioIssue = ^(NSString *message, BOOL enabled) {
+        weakSelf.controls.audioEnabled = enabled;
+        [weakSelf.controls notice:message area:area];
+    };
     self.recorder.finished = ^(NSURL *file, NSError *error) { [weakSelf movieReady:file area:area error:error]; };
-    [self.recorder start:displays area:area folder:TCMovieFolder()];
+    [self.recorder start:displays area:area folder:TCMovieFolder() audio:self.controls.audioEnabled];
 }
 
 // Ignore stale asynchronous snapshots after cancellation or a display reconfiguration.
@@ -210,6 +215,10 @@
     } else if (self.recorder) {
         if (action == TCRecord)
             [self stopRecording];
+        else if (action == TCToggleAudio && !self.recorder.stopping) {
+            self.controls.audioEnabled = !self.controls.audioEnabled;
+            [self.recorder setAudioEnabled:self.controls.audioEnabled];
+        }
         else if (action == TCDiscardRecording && !self.recorder.stopping) {
             [self.controls hideRecording];
             [self.recorder cancel];

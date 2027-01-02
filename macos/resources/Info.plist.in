@@ -18,5 +18,6 @@
     <key>LSMultipleInstancesProhibited</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSScreenCaptureUsageDescription</key><string>@capture_usage@</string>
+    <key>NSMicrophoneUsageDescription</key><string>@microphone_usage@</string>
 </dict>
 </plist>

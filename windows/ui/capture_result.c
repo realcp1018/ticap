@@ -144,7 +144,7 @@ void showRecordingResult(HWND hwnd, RECT area, const WCHAR *path, HRESULT result
         StringCchPrintfW(message, ARRAYSIZE(message), UI(WIN_RECORDING_FAILED), (UINT)result);
         MessageBoxW(hwnd, message, L"TiCap", MB_ICONWARNING);
     } else if (copyVideo && !copyRecording(hwnd, path)) {
-        notifyCopyFailure(path, displayChanged);
+        showTrayNotice(displayChanged ? UI(DISPLAY_CHANGED_COPY_FAILED) : UI(RECORDING_COPY_FAILED), path);
     } else if (displayChanged) {
         showCaptureSuccess(area, UI(DISPLAY_CHANGED_SAVED), 3000);
     } else {

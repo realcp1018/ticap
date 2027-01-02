@@ -149,7 +149,7 @@ static TCRecorder *recordOnce(NSURL *folder) {
         }
         done = YES;
     };
-    [recorder start:@[] area:NSMakeRect(0, 0, 320, 180) folder:folder];
+    [recorder start:@[] area:NSMakeRect(0, 0, 320, 180) folder:folder audio:NO];
     [recorder enqueueFrame:0];
     while (!done)
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];

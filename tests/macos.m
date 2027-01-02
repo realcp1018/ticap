@@ -479,7 +479,7 @@ static void testRecordingStop(void) {
             if (scenario == tooSmall) CHECK(error);
             done = YES;
         };
-        [recorder start:@[] area:NSMakeRect(0, 0, scenario == tooSmall ? 15 : 64, 64) folder:folder];
+        [recorder start:@[] area:NSMakeRect(0, 0, scenario == tooSmall ? 15 : 64, 64) folder:folder audio:NO];
         if (scenario == interrupted)
             [recorder stream:testStream() didStopWithError:interruption];
         [recorder stop];

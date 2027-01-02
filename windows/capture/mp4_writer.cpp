@@ -1,4 +1,5 @@
 #include "mp4_writer.h"
+#include "audio_capture.h"
 #include "recording_files.h"
 #include "app_messages.h"
 #include "../../common/recording.h"
@@ -10,8 +11,25 @@
 
 using Microsoft::WRL::ComPtr;
 
-// Negotiate one H.264 stream with the system MP4 writer.
-static HRESULT configure(IMFSinkWriter *writer, UINT w, UINT h, DWORD *stream) {
+// Reserve the AAC track before writing the first video frame, even when starting muted.
+static HRESULT configureAudio(IMFSinkWriter *writer, DWORD *stream) {
+    ComPtr<IMFMediaType> type;
+    TICAP_CHECK_HR(MFCreateMediaType(&type));
+    TICAP_CHECK_HR(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
+    TICAP_CHECK_HR(type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC));
+    TICAP_CHECK_HR(type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2));
+    TICAP_CHECK_HR(type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, AUDIO_RATE));
+    TICAP_CHECK_HR(type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16));
+    TICAP_CHECK_HR(type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000));
+    TICAP_CHECK_HR(writer->AddStream(type.Get(), stream));
+    WAVEFORMATEX pcm = {WAVE_FORMAT_PCM, 2, AUDIO_RATE, AUDIO_RATE * 4, 4, 16, 0};
+    TICAP_CHECK_HR(MFCreateMediaType(type.ReleaseAndGetAddressOf()));
+    TICAP_CHECK_HR(MFInitMediaTypeFromWaveFormatEx(type.Get(), &pcm, sizeof(pcm)));
+    return writer->SetInputMediaType(*stream, type.Get(), nullptr);
+}
+
+// Negotiate H.264 and AAC on the same system MP4 writer.
+static HRESULT configure(IMFSinkWriter *writer, UINT w, UINT h, DWORD *stream, DWORD *audio) {
     ComPtr<IMFMediaType> type;
     TICAP_CHECK_HR(MFCreateMediaType(&type));
     TICAP_CHECK_HR(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
@@ -29,26 +47,55 @@ static HRESULT configure(IMFSinkWriter *writer, UINT w, UINT h, DWORD *stream) {
     TICAP_CHECK_HR(input->DeleteItem(MF_MT_AVG_BITRATE));
     TICAP_CHECK_HR(input->SetUINT32(MF_MT_DEFAULT_STRIDE, w * 4));
     TICAP_CHECK_HR(writer->SetInputMediaType(*stream, input.Get(), nullptr));
+    TICAP_CHECK_HR(configureAudio(writer, audio));
     return writer->BeginWriting();
 }
 
-// Give the encoder an owned frame with a wall-clock timestamp.
-static HRESULT submit(IMFSinkWriter *writer, DWORD stream, void *pixels, DWORD size, LONGLONG time, HANDLE stop) {
+// Give the encoder an owned sample on the common recording timeline.
+static HRESULT submit(IMFSinkWriter *writer, DWORD stream, const void *data, DWORD size, LONGLONG time,
+                      LONGLONG duration, HANDLE stop, bool discontinuity = false) {
     ComPtr<IMFSample> sample;
     ComPtr<IMFMediaBuffer> buffer;
     TICAP_CHECK_HR(MFCreateMemoryBuffer(size, &buffer));
     BYTE *bytes;
     TICAP_CHECK_HR(buffer->Lock(&bytes, nullptr, nullptr));
-    CopyMemory(bytes, pixels, size);
+    CopyMemory(bytes, data, size);
     TICAP_CHECK_HR(buffer->Unlock());
     TICAP_CHECK_HR(buffer->SetCurrentLength(size));
     TICAP_CHECK_HR(MFCreateSample(&sample));
     TICAP_CHECK_HR(sample->AddBuffer(buffer.Get()));
     TICAP_CHECK_HR(sample->SetSampleTime(time));
-    TICAP_CHECK_HR(sample->SetSampleDuration(10000000 / RECORDING_FPS));
-    if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0)
+    TICAP_CHECK_HR(sample->SetSampleDuration(duration));
+    if (discontinuity)
+        TICAP_CHECK_HR(sample->SetUINT32(MFSampleExtension_Discontinuity, TRUE));
+    if (stop && WaitForSingleObject(stop, 0) == WAIT_OBJECT_0)
         return S_FALSE;
     return writer->WriteSample(stream, sample.Get());
+}
+
+// Derive timestamps from absolute sample counts, avoiding rounding drift across blocks.
+static HRESULT writeAudio(IMFSinkWriter *writer, DWORD stream, AudioCapture &audio, LONGLONG end) {
+    RecordingMix &mix = audio.mix;
+    // Until the first unmute, advance the clock without encoding silent AAC frames.
+    if (!audio.state && end > mix.written) {
+        if (!audio.gap || end / AUDIO_RATE != mix.written / AUDIO_RATE)
+            TICAP_CHECK_HR(writer->SendStreamTick(stream, mix.written * 10000000 / AUDIO_RATE));
+        audio.gap = true;
+        mix.written = end;
+        return S_OK;
+    }
+    while (mix.written < end) {
+        int frames = recordingAudioBlock(&mix, end);
+        auto pcm = mix.pcm + mix.written % AUDIO_CAPACITY;
+        DWORD size = frames * sizeof(*pcm);
+        LONGLONG time = mix.written * 10000000 / AUDIO_RATE;
+        LONGLONG duration = (mix.written + frames) * 10000000 / AUDIO_RATE - time;
+        TICAP_CHECK_HR(submit(writer, stream, pcm, size, time, duration, nullptr, audio.gap));
+        audio.gap = false;
+        ZeroMemory(pcm, size);
+        mix.written += frames;
+    }
+    return S_OK;
 }
 
 // Apply the encoder's size limits to both the selection and the actual stream.
@@ -107,8 +154,8 @@ static HRESULT capture(Recording *job, IMFSinkWriter *writer) {
     int w = size.cx, h = size.cy;
     if (!w)
         return E_INVALIDARG;
-    DWORD stream;
-    TICAP_CHECK_HR(configure(writer, w, h, &stream));
+    DWORD stream, audioStream;
+    TICAP_CHECK_HR(configure(writer, w, h, &stream, &audioStream));
     BITMAPINFO info = {};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     info.bmiHeader.biWidth = w;
@@ -121,13 +168,20 @@ static HRESULT capture(Recording *job, IMFSinkWriter *writer) {
     HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
     HRESULT result = E_FAIL;
     if (screen && dc && bitmap && SelectObject(dc, bitmap)) {
+        AudioCapture audio;
+        audio.update(job, 0);
         DwmFlush();
         DwmFlush();
+        // If sound is enabled by default, start the video clock only once inputs are ready.
+        if (audio.pending)
+            WaitForSingleObject(audio.pending, INFINITE);
         LARGE_INTEGER start, now, frequency;
         QueryPerformanceFrequency(&frequency);
         QueryPerformanceCounter(&start);
+        LONGLONG origin = (LONGLONG)(start.QuadPart * (10000000.0 / frequency.QuadPart));
         PostMessageW(job->toolbar, RECORD_READY, GetTickCount(), 0);
-        LONGLONG due = 0;
+        LONGLONG due = 0, end = 0;
+        constexpr LONGLONG frame = 10000000 / RECORDING_FPS;
         CursorShape cursor = {};
         result = S_FALSE; // A stop before the first submitted frame cancels the recording.
         while (WaitForSingleObject(job->stop, 0) == WAIT_TIMEOUT) {
@@ -140,17 +194,28 @@ static HRESULT capture(Recording *job, IMFSinkWriter *writer) {
             }
             drawCursor(dc, area, size, cursor);
             GdiFlush();
-            HRESULT written = submit(writer, stream, pixels, w * h * 4, elapsed, job->stop);
+            HRESULT written = submit(writer, stream, pixels, w * h * 4, elapsed, frame, job->stop);
             if (written == S_FALSE)
                 break;
             result = written;
             if (FAILED(result))
                 break;
+            end = (elapsed + frame) * AUDIO_RATE / 10000000;
+            audio.update(job, origin);
+            result = writeAudio(writer, audioStream, audio, end - AUDIO_DELAY);
+            if (FAILED(result))
+                break;
             QueryPerformanceCounter(&now);
-            due = max(due + 10000000 / RECORDING_FPS, elapsed);
+            due = max(due + frame, elapsed);
             LONGLONG remaining = due - (now.QuadPart - start.QuadPart) * 10000000 / frequency.QuadPart;
             if (WaitForSingleObject(job->stop, DWORD((max(0LL, remaining) + 9999) / 10000)) == WAIT_OBJECT_0)
                 break;
+        }
+        if (end) {
+            audio.update(job, origin);
+            HRESULT flushed = writeAudio(writer, audioStream, audio, end);
+            if (result == S_OK)
+                result = flushed;
         }
     }
     if (dc) DeleteDC(dc);

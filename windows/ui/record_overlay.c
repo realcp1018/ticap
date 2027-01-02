@@ -8,16 +8,18 @@
 static HWND recordBar, recordEdges[4];
 static BYTE borderAlpha;
 static DWORD recordingStart;
-static HWND recordOwner;
+static Recording *recording;
 
-// Only the two actions intercept clicks. The clock lets clicks reach the recorded app.
+// Only the action buttons intercept clicks. The clock lets clicks reach the recorded app.
 static int recordButton(RECT r, POINT point, BOOL confirming) {
     if (!PtInRect(&r, point))
         return 0;
     if (confirming)
         return point.x < r.right / 2 ? 1 : 2;
-    if (point.x < r.right - 2 * r.bottom)
+    if (point.x < r.right - 3 * r.bottom)
         return 0;
+    if (point.x < r.right - 2 * r.bottom)
+        return 3;
     return point.x < r.right - r.bottom ? 1 : 2;
 }
 
@@ -25,7 +27,7 @@ static int recordButton(RECT r, POINT point, BOOL confirming) {
 static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     static int hot, pressed;
     static BOOL confirming;
-    static HFONT clockFont, choiceFont;
+    static HFONT clockFont, choiceFont, audioFont;
     RECT r;
     GetClientRect(hwnd, &r);
     POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
@@ -37,6 +39,8 @@ static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, FIXED_PITCH, L"Consolas");
         choiceFont = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                  OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
+        audioFont = CreateFontW(-19, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe MDL2 Assets");
         SetTimer(hwnd, 1, 100, NULL);
         return 0;
     case WM_NCHITTEST:
@@ -71,10 +75,15 @@ static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             ReleaseCapture();
             if (!hit || hit != pressed)
                 return 0;
+            if (hit == 3) {
+                InterlockedIncrement(&recording->audio);
+                redrawBar(hwnd);
+                return 0;
+            }
             if (!confirming && hit == 1)
-                return SendMessageW(recordOwner, WM_COMMAND, RECORD, 0);
+                return SendMessageW(recording->toolbar, WM_COMMAND, RECORD, 0);
             if (confirming && hit == 2)
-                return SendMessageW(recordOwner, WM_COMMAND, DISCARD_RECORDING, 0);
+                return SendMessageW(recording->toolbar, WM_COMMAND, DISCARD_RECORDING, 0);
             confirming = !confirming;
             hot = 0;
             redrawBar(hwnd);
@@ -118,9 +127,18 @@ static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             WCHAR time[24];
             DWORD seconds = elapsed / 1000;
             wsprintfW(time, L"%02u:%02u:%02u", seconds / 3600, seconds / 60 % 60, seconds % 60);
-            RECT label = {28, 0, TIMER_WIDTH - 2 * TOOLBAR_HEIGHT, TOOLBAR_HEIGHT};
+            RECT label = {28, 0, TIMER_WIDTH - 3 * TOOLBAR_HEIGHT, TOOLBAR_HEIGHT};
             SelectObject(dc, clockFont);
             DrawTextW(dc, time, -1, &label, format);
+            RECT sound = {label.right, 0, label.right + TOOLBAR_HEIGHT, TOOLBAR_HEIGHT};
+            if (hot == 3) {
+                SetDCBrushColor(dc, barColor(BAR_HOVER));
+                RoundRect(dc, sound.left + 5, 5, sound.right - 5, 33, 18, 18);
+            }
+            BOOL enabled = InterlockedCompareExchange(&recording->audio, 0, 0) & 1;
+            SelectObject(dc, audioFont);
+            SetTextColor(dc, barColor(enabled || hot == 3 ? BAR_TEXT : BAR_MUTED));
+            DrawTextW(dc, enabled ? L"\xE995" : L"\xE74F", 1, &sound, format);
             int x = TIMER_WIDTH - 3 * TOOLBAR_HEIGHT / 2;
             if (hot == 1) {
                 SetDCBrushColor(dc, barColor(BAR_DANGER));
@@ -141,6 +159,7 @@ static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         DeleteObject(clockFont);
         DeleteObject(choiceFont);
+        DeleteObject(audioFont);
         recordBar = NULL;
         return 0;
     }
@@ -239,15 +258,16 @@ BOOL recordBarVisible(void) {
 }
 
 // Exclude the bar before showing it, or keep it outside the recorded area.
-void showRecordBar(HWND owner, RECT area, HANDLE stop, DWORD start) {
-    recordOwner = owner;
+void showRecordBar(Recording *job, DWORD start) {
+    recording = job;
     recordingStart = start;
-    if (!stop || WaitForSingleObject(stop, 0) != WAIT_TIMEOUT)
+    if (!job->stop || WaitForSingleObject(job->stop, 0) != WAIT_TIMEOUT)
         return;
     if (recordBar) {
         SetWindowPos(recordBar, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         return;
     }
+    RECT area = job->area;
     MONITORINFO info = {.cbSize = sizeof(info)};
     if (!GetMonitorInfoW(captureMonitor(area), &info))
         return;

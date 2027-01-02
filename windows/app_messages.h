@@ -13,7 +13,8 @@ enum {
     SHOW_TOOLBAR = WM_APP + 4, // Posted by another instance or the tray.
     PLACE_FOLDER = WM_APP + 5, // Posted by the UI thread's folder picker hook.
     RECORD_READY = WM_APP + 6, // Worker to UI, posted with GetTickCount() in wParam.
-    QUIT_FOR_UNINSTALL = WM_APP + 7 // Nonzero wParam targets MSI. TRUE accepts exit.
+    QUIT_FOR_UNINSTALL = WM_APP + 7, // Nonzero wParam targets MSI. TRUE accepts exit.
+    RECORD_AUDIO_ERROR = WM_APP + 8 // wParam and lParam indicate available system and microphone audio.
 };
 
 // WM_COMMAND identifiers shared by toolbar buttons, tray menus and hotkeys.

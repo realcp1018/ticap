@@ -76,6 +76,74 @@ extern "C" void checkVideo(const WCHAR *path) {
     CHECK(frames >= 3);
 }
 
+// Decode two synthetic inputs through the real MP4 writer, including a muted start and a second unmute.
+extern "C" void testRecordingAudio(const WCHAR *folder) {
+    WCHAR path[MAX_PATH];
+    CHECK(swprintf_s(path, L"%s\\audio.mp4", folder) > 0);
+    ComPtr<IMFSinkWriter> writer;
+    CHECK(SUCCEEDED(MFCreateSinkWriterFromURL(path, nullptr, nullptr, &writer)));
+    DWORD video, audio;
+    CHECK(SUCCEEDED(configure(writer.Get(), 64, 64, &video, &audio)));
+    AudioCapture capture;
+    DWORD pixels[64 * 64] = {};
+    constexpr int frames = AUDIO_RATE / RECORDING_FPS;
+    float source[frames], silence[frames] = {};
+    for (int i = 0; i < frames; ++i)
+        source[i] = 0.25f * sinf(i * 0.15707963f);
+    for (int i = 0; i < 2 * RECORDING_FPS; ++i) {
+        CHECK(SUCCEEDED(submit(writer.Get(), video, pixels, sizeof(pixels), i * 10000000LL / RECORDING_FPS,
+                               10000000 / RECORDING_FPS, nullptr)));
+        capture.state = 2 * i / RECORDING_FPS;
+        if (capture.state & 1) {
+            mixRecordingAudio(&capture.mix, i * frames, frames, source, silence, 1);
+            mixRecordingAudio(&capture.mix, i * frames, frames, silence, source, 1);
+        }
+        CHECK(SUCCEEDED(writeAudio(writer.Get(), audio, capture, (i + 1) * frames - AUDIO_DELAY)));
+    }
+    CHECK(SUCCEEDED(writeAudio(writer.Get(), audio, capture, 2 * AUDIO_RATE)));
+    CHECK(SUCCEEDED(writer->Finalize()));
+    writer.Reset();
+    ComPtr<IMFSourceReader> reader;
+    CHECK(SUCCEEDED(MFCreateSourceReaderFromURL(path, nullptr, &reader)));
+    constexpr DWORD stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
+    ComPtr<IMFMediaType> type;
+    CHECK(SUCCEEDED(reader->GetNativeMediaType(stream, 0, &type)));
+    GUID codec;
+    CHECK(SUCCEEDED(type->GetGUID(MF_MT_SUBTYPE, &codec)) && codec == MFAudioFormat_AAC);
+    CHECK(SUCCEEDED(MFCreateMediaType(type.ReleaseAndGetAddressOf())));
+    CHECK(SUCCEEDED(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio)));
+    CHECK(SUCCEEDED(type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM)));
+    CHECK(SUCCEEDED(reader->SetCurrentMediaType(stream, nullptr, type.Get())));
+    bool seen[4] = {};
+    for (;;) {
+        ComPtr<IMFSample> sample;
+        LONGLONG time;
+        DWORD flags;
+        CHECK(SUCCEEDED(reader->ReadSample(stream, 0, nullptr, &flags, &time, &sample)));
+        CHECK(!(flags & MF_SOURCE_READERF_ERROR));
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM)
+            break;
+        if (!sample || time % 5000000 < 1000000 || time % 5000000 > 4000000)
+            continue;
+        int interval = (int)(time / 5000000);
+        CHECK(interval >= 0 && interval < 4);
+        ComPtr<IMFMediaBuffer> buffer;
+        CHECK(SUCCEEDED(sample->ConvertToContiguousBuffer(&buffer)));
+        BYTE *bytes;
+        DWORD size;
+        CHECK(SUCCEEDED(buffer->Lock(&bytes, nullptr, &size)));
+        int peak[2] = {};
+        for (DWORD i = 0; i < size / sizeof(short); ++i)
+            peak[i % 2] = max(peak[i % 2], abs(reinterpret_cast<short *>(bytes)[i]));
+        CHECK(SUCCEEDED(buffer->Unlock()));
+        CHECK(interval & 1 ? min(peak[0], peak[1]) > 1000 : max(peak[0], peak[1]) < 100);
+        seen[interval] = true;
+    }
+    CHECK(seen[1] && seen[2] && seen[3]);
+    reader.Reset();
+    CHECK(DeleteFileW(path));
+}
+
 // Exercise the deletion predicate with synthetic metadata, never the user's files.
 extern "C" void testRecordingCleanup(void) {
     WIN32_FIND_DATAW file = {};

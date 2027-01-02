@@ -12,4 +12,5 @@ void placeFolder(void);
 void shortcutWarning(HWND field, const WCHAR *message);
 LRESULT handleHotkey(HWND hwnd, WPARAM key);
 const WCHAR *recordingFolder(void);
+BOOL recordAudioEnabled(void);
 BOOL copyVideoEnabled(void);

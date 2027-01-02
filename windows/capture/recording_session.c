@@ -45,6 +45,7 @@ static void startRecording(HWND hwnd, RECT area, BOOL restore) {
         ShowWindow(hwnd, SW_HIDE);
     job.toolbar = hwnd;
     job.area = area;
+    job.audio = recordAudioEnabled();
     lstrcpyW(job.path, recordingFolder());
     showAfterRecording = restore;
     displayChanged = FALSE;
@@ -101,7 +102,7 @@ static void recordingDone(HWND hwnd, HRESULT result) {
 
 // Reveal the timer without restarting the recording or its border.
 void revealRecordBar(void) {
-    showRecordBar(job.toolbar, job.area, job.stop, recordingStart);
+    showRecordBar(&job, recordingStart);
 }
 
 // Keep the UI in charge of the recording handles and overlay lifetime.

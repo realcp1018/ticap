@@ -6,5 +6,5 @@ void restoreTray(UINT msg);
 void removeTray(void);
 void updateTray(BOOL active);
 void refreshTrayTip(BOOL active);
-void notifyCopyFailure(const WCHAR *path, BOOL displayChanged);
+void showTrayNotice(const WCHAR *title, const WCHAR *message);
 void showMenu(HWND hwnd, BOOL fromTray, BOOL active);

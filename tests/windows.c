@@ -195,9 +195,9 @@ static ShotTool selected;
 static BOOL canUndo, optionsHidden;
 
 // A failed file transfer must not silently fall back to a tray notification.
-void notifyCopyFailure(const WCHAR *path, BOOL changed) {
-    (void)path;
-    (void)changed;
+void showTrayNotice(const WCHAR *title, const WCHAR *message) {
+    (void)title;
+    (void)message;
     CHECK(FALSE);
 }
 

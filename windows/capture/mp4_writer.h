@@ -9,6 +9,7 @@ extern "C" {
 typedef struct {
     HWND toolbar;
     HANDLE stop;
+    volatile LONG audio; // Odd while enabled. Each click advances the counter.
     RECT area;
     BOOL fileCreated;
     WCHAR path[MAX_PATH];

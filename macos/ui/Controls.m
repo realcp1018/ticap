@@ -91,7 +91,7 @@
     if (!self.audioButton)
         return;
     NSString *symbol = enabled ? @"speaker.wave.3" : @"speaker.xmark";
-    NSString *label = enabled ? UI(MAC_MUTE_RECORDING) : UI(RECORD_AUDIO);
+    NSString *label = enabled ? UI(STOP_RECORDING_AUDIO) : UI(START_RECORDING_AUDIO);
     self.audioButton.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
     [self.audioButton setAccessibilityLabel:label];
 }
@@ -136,14 +136,14 @@
     [lamp.layer addAnimation:pulse forKey:@"pulse"];
     [row addArrangedSubview:lamp];
     [row addArrangedSubview:self.elapsed];
-    NSButton *audio = TCButton(@"speaker", UI(RECORD_AUDIO), self, @selector(press:), TCToggleAudio);
+    NSButton *audio = TCButton(@"speaker", UI(START_RECORDING_AUDIO), self, @selector(press:), TCToggleAudio);
     [row addArrangedSubview:audio];
     self.audioButton = audio;
     self.audioEnabled = _audioEnabled;
-    NSButton *stop = TCButton(@"stop.fill", UI(MAC_STOP_AND_SAVE), self, @selector(press:), TCRecord);
+    NSButton *stop = TCButton(@"stop.fill", UI(STOP_AND_SAVE), self, @selector(press:), TCRecord);
     stop.contentTintColor = TCColor(BAR_RED);
     [row addArrangedSubview:stop];
-    [row addArrangedSubview:TCButton(@"xmark", UI(MAC_CANCEL_RECORDING), self, @selector(showTimerActions:), 0)];
+    [row addArrangedSubview:TCButton(@"xmark", UI(CANCEL_RECORDING), self, @selector(showTimerActions:), 0)];
 }
 
 // Start a recording-only timer and an optional dashed outline, both excluded from capture.

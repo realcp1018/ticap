@@ -8,6 +8,7 @@ void showToolbar(HWND hwnd, BOOL trayOnly);
 // Move the floating toolbar back to its first-launch position.
 void resetToolbarPosition(HWND hwnd);
 void refreshToolbarTips(HWND hwnd);
+HWND createToolbarTips(HWND hwnd);
 BOOL positionToolbarTip(HWND hwnd, HWND tips, HWND otherRow, int gap);
 LRESULT toolbarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 

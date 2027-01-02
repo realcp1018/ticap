@@ -109,11 +109,7 @@ static void layoutRow(Row *row) {
     row->width += 6;
     if (row->tips)
         DestroyWindow(row->tips);
-    row->tips = NULL;
-    row->tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
-        WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX | TTS_NOFADE, 0, 0, 0, 0,
-        row->hwnd, NULL, GetModuleHandleW(NULL), NULL);
-    SendMessageW(row->tips, TTM_SETDELAYTIME, TTDT_INITIAL, 350);
+    row->tips = createToolbarTips(row->hwnd);
     TOOLINFOW tip = {.cbSize = TTTOOLINFOW_V2_SIZE, .uFlags = TTF_SUBCLASS, .hwnd = row->hwnd};
     for (int i = 0; i < row->count; ++i) {
         Button b = row->buttons[i];

@@ -62,17 +62,22 @@ static void placeToolbar(HWND hwnd, HMONITOR monitor, int x, int y) {
     SetWindowPos(hwnd, NULL, (int)p.x, (int)p.y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+// Give each toolbar its own native tooltip with the same hover delay.
+HWND createToolbarTips(HWND hwnd) {
+    HWND tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
+        WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX | TTS_NOFADE, 0, 0, 0, 0,
+        hwnd, NULL, GetModuleHandleW(NULL), NULL);
+    SendMessageW(tips, TTM_SETDELAYTIME, TTDT_INITIAL, 350);
+    return tips;
+}
+
 // Match the native tooltip rectangles to the button hit areas at each DPI.
 static void layoutTips(HWND hwnd) {
     BOOL create = !tooltip;
     if (create) {
         INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_BAR_CLASSES};
         InitCommonControlsEx(&controls);
-        tooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
-            WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX | TTS_NOFADE,
-            CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
-            hwnd, NULL, GetModuleHandleW(NULL), NULL);
-        SendMessageW(tooltip, TTM_SETDELAYTIME, TTDT_INITIAL, 350);
+        tooltip = createToolbarTips(hwnd);
     }
     const struct { int left, right; WCHAR *text; } tools[] = {
         {0, SHOT_X, UI(WIN_DESCRIPTION)},

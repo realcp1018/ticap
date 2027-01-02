@@ -126,7 +126,7 @@ void showMenu(HWND hwnd, BOOL fromTray, BOOL active) {
             DestroyMenu(language);
         AppendMenuW(popup, MF_STRING | disabled, SETTINGS, UI(SETTINGS));
         if (active && !recordBarVisible())
-            AppendMenuW(popup, MF_STRING, RECORD, UI(WIN_STOP_AND_SAVE));
+            AppendMenuW(popup, MF_STRING, RECORD, UI(STOP_AND_SAVE));
         AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
         AppendMenuW(popup, MF_STRING, QUIT, UI(QUIT));
     }

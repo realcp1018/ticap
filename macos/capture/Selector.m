@@ -123,7 +123,7 @@ static NSCursor *TCResizeCursor(int edge) {
         }
     }
     self.hintBounds = NSMakeRect(round(NSMidX(self.bounds) - width / 2), NSMaxY(self.bounds) - 88, width, TOOLBAR_HEIGHT);
-    NSString *label = recording ? UI(MAC_CANCEL_RECORDING) : UI(CANCEL_SCREENSHOT);
+    NSString *label = recording ? UI(CANCEL_RECORDING) : UI(CANCEL_SCREENSHOT);
     NSImage *icon = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:label];
     self.closeButton = [NSButton buttonWithImage:icon target:self action:@selector(cancelSelection:)];
     self.closeButton.bordered = NO;

@@ -5,7 +5,7 @@
 #include "app_messages.h"
 #include "capture/selection.h"
 
-static HWND recordBar, recordEdges[4];
+static HWND recordBar, recordTips, recordEdges[4];
 static BYTE borderAlpha;
 static DWORD recordingStart;
 static Recording *recording;
@@ -43,6 +43,19 @@ static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe MDL2 Assets");
         SetTimer(hwnd, 1, 100, NULL);
         return 0;
+    case WM_NOTIFY: {
+        NMHDR *header = (NMHDR *)lp;
+        if (header->hwndFrom != recordTips)
+            break;
+        if (header->code == TTN_SHOW)
+            return positionToolbarTip(hwnd, recordTips, NULL, MulDiv(TOOLBAR_GAP, r.bottom, TOOLBAR_HEIGHT));
+        if (header->code == TTN_GETDISPINFOW) {
+            BOOL enabled = InterlockedCompareExchange(&recording->audio, 0, 0) & 1;
+            ((NMTTDISPINFOW *)lp)->lpszText = enabled ? UI(STOP_RECORDING_AUDIO) : UI(START_RECORDING_AUDIO);
+            return 0;
+        }
+        break;
+    }
     case WM_NCHITTEST:
         ScreenToClient(hwnd, &p);
         return recordButton(r, p, confirming) ? HTCLIENT : HTTRANSPARENT;
@@ -65,6 +78,7 @@ static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDBLCLK:
         return 0; // A double-click on the cross must not confirm the discard.
     case WM_LBUTTONDOWN:
+        SendMessageW(recordTips, TTM_POP, 0, 0);
         pressed = recordButton(r, p, confirming);
         if (pressed)
             SetCapture(hwnd);
@@ -85,6 +99,7 @@ static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (confirming && hit == 2)
                 return SendMessageW(recording->toolbar, WM_COMMAND, DISCARD_RECORDING, 0);
             confirming = !confirming;
+            SendMessageW(recordTips, TTM_ACTIVATE, !confirming, 0);
             hot = 0;
             redrawBar(hwnd);
         }
@@ -160,7 +175,7 @@ static LRESULT CALLBACK recordBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DeleteObject(clockFont);
         DeleteObject(choiceFont);
         DeleteObject(audioFont);
-        recordBar = NULL;
+        recordBar = recordTips = NULL;
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -302,6 +317,22 @@ void showRecordBar(Recording *job, DWORD start) {
     }
     SetWindowPos(recordBar, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     redrawBar(recordBar);
+
+    // Keep the excluded popup layered so repeated shows don't leave black rectangles in the recording.
+    recordTips = createToolbarTips(recordBar);
+    if (!recordTips || !excludeFromCapture(recordTips) ||
+        !SetWindowLongW(recordTips, GWL_EXSTYLE, GetWindowLongW(recordTips, GWL_EXSTYLE) | WS_EX_LAYERED) ||
+        !SetLayeredWindowAttributes(recordTips, 0, 255, LWA_ALPHA))
+        return;
+    WCHAR *labels[] = {LPSTR_TEXTCALLBACKW, UI(STOP_AND_SAVE), UI(CANCEL_RECORDING)};
+    TOOLINFOW tip = {.cbSize = TTTOOLINFOW_V2_SIZE, .uFlags = TTF_SUBCLASS, .hwnd = recordBar};
+    for (int i = 0; i < (int)ARRAYSIZE(labels); ++i) {
+        int left = w - (3 - i) * h;
+        tip.uId = i + 1;
+        tip.lpszText = labels[i];
+        SetRect(&tip.rect, left, 0, left + h, h);
+        SendMessageW(recordTips, TTM_ADDTOOLW, 0, (LPARAM)&tip);
+    }
 }
 
 // Remove the timer bar and border on a stop request or a recorder failure.
